@@ -6,7 +6,7 @@ from typing import Dict, Any, List, Optional
 from pymongo import MongoClient, UpdateOne
 from pymongo.collection import Collection
 
-from try3.mongo_client import ensure_geojson, ensure_2dsphere_index  # re-use your helpers :contentReference[oaicite:2]{index=2}
+from mongo_client import ensure_geojson, ensure_2dsphere_index  # re-use your helpers :contentReference[oaicite:2]{index=2}
 
 
 @dataclass(frozen=True)
