@@ -1,6 +1,5 @@
 from pymongo import MongoClient
 
-
 def get_poi_collection(uri="mongodb://localhost:27017"):
     client = MongoClient(uri, serverSelectionTimeoutMS=5000)
     client.admin.command("ping")

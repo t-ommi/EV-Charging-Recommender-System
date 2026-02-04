@@ -1,0 +1,136 @@
+{
+  "Success": true,
+  "origin": "16 Shaftesbury Ave, Southampton",
+  "destination": "Downing Street, London",
+  "origin_coords": {
+    "lat": 50.928375,
+    "lon": -1.3907874
+  },
+  "destination_coords": {
+    "lat": 51.5032088,
+    "lon": -0.1271283
+  },
+  "direct_distance_km": 108.77386205512508,
+  "max_total_distance_km": 152.2834068771751,
+  "vehicle information": {
+    "starting soc": 0.8333333333333334,
+    "connection types": [
+      25,
+      33,
+      2,
+      3
+    ],
+    "battery_capacity_kwh": 75,
+    "vehicle_range": 60
+  },
+  "constraints": {
+    "desired_SoC": 0.2,
+    "SoC_buffer": [
+      0.2,
+      0.8
+    ],
+    "trip_leniency": 1.4,
+    "minChargingSpeed": 0,
+    "exclude_private": true,
+    "max_stops": 2,
+    "amenities": [
+      false,
+      false,
+      false
+    ]
+  },
+  "routes_found": 159,
+  "routes": {
+    "route_id": 0,
+    "total_distance": 120.29974593207473,
+    "total_stop_time": 2.26236218087813,
+    "legs": [
+      {
+        "type": "Drive",
+        "from": {
+          "lat": 50.928375,
+          "lon": -1.3907874
+        },
+        "to": {
+          "type": "charger",
+          "id": 18227,
+          "title": "Yeomans Nissan",
+          "town": "Waterlooville",
+          "postcode": "PO7 7XW",
+          "lat": 50.8854108942313,
+          "lon": -1.04105114936829,
+          "additional info": {
+            "connections": [
+              {
+                "ConnectionTypeID": 2,
+                "PowerKW": 50.0,
+                "CurrentTypeID": 30,
+                "Quantity": 1
+              }
+            ],
+            "max_kw": 50.0,
+            "food": null,
+            "toilet": null,
+            "shops": null
+          }
+        },
+        "distance_km": 24.98365083458756,
+        "soc_start": 0.8333333333333334,
+        "soc_end": 0.41693915275687404,
+        "stop_duration": 0.874591270864689,
+        "total_stop_duration": 0.874591270864689
+      },
+      {
+        "type": "Drive",
+        "from": {
+          "lat": 50.8854108942313,
+          "lon": -1.04105114936829
+        },
+        "to": {
+          "type": "charger",
+          "id": 132226,
+          "title": "GU6 8RQ",
+          "town": "Waverley",
+          "postcode": "GU6 8RQ",
+          "lat": 51.141847,
+          "lon": -0.493737,
+          "additional info": {
+            "connections": [
+              {
+                "ConnectionTypeID": 25,
+                "PowerKW": 43.0,
+                "CurrentTypeID": 20,
+                "Quantity": null
+              }
+            ],
+            "max_kw": 43.0,
+            "food": null,
+            "toilet": null,
+            "shops": null
+          }
+        },
+        "distance_km": 47.73931930446238,
+        "soc_start": 1,
+        "soc_end": 0.2043446782589604,
+        "stop_duration": 1.387770910013441,
+        "total_stop_duration": 2.26236218087813
+      },
+      {
+        "type": "Finish",
+        "from": {
+          "lat": 51.141847,
+          "lon": -0.493737
+        },
+        "to": {
+          "type": "destination",
+          "name": "Downing Street, London",
+          "lat": 51.5032088,
+          "lon": -0.1271283
+        },
+        "distance_km": 47.5767757930248,
+        "soc_start": 1,
+        "soc_end": 0.20705373678291994
+      }
+    ]
+  }
+}
