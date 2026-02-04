@@ -146,7 +146,7 @@ def route_finder(
         List of routes.
     """
 
-    def chargers_near(cur_lat, cur_lon, max_leg_distance, min_leg_distance):
+    def chargers_near(cur_lat, cur_lon, max_leg_distance, min_leg_distance,limit):
       """
       Query chargers within an annulus (ring) around the current position:
       chargers that are no farther than max_leg_distance and no closer than min_leg_distance.
@@ -210,7 +210,7 @@ def route_finder(
       }
 
       candidate_chargers = list(
-          poi_col.find(query, projection).limit(per_leg_candidate_limit)
+          poi_col.find(query, projection).limit(limit)
       )
 
 
@@ -250,6 +250,10 @@ def route_finder(
 
     #Check if we reach destination
     to_dest = calc_distance_lonlat(cur_lon, cur_lat, destination_lon,destination_lat) #Distance to destination
+    if stops == 3:
+      print(
+        f"[debug] stops=3 reached to_dest={to_dest:.1f}km total={total_distance:.1f}km")
+
     soc_end = cur_soc - (to_dest/vehicle_range) #SoC when reaching destination
 
     if soc_end >= desired_soc and total_distance + to_dest <= max_trip_dist:
@@ -283,8 +287,41 @@ def route_finder(
       if max_leg_distance <= 0: #Stop exploring as vehicle is unable to reach any chargers due to insufficient SoC
         return
 
-    candidates = chargers_near(cur_lat, cur_lon, max_leg_distance, min_leg_distance)
+    # 1) Fetch a larger pool so we don't miss the "northbound corridor" chargers
+    raw_candidates = chargers_near(
+        cur_lat, cur_lon,
+        max_leg_distance, min_leg_distance,
+        limit=3000,  # try 3000-8000 depending on speed
+    )
 
+    # 2) Re-rank by "how close this candidate is to the destination"
+    cur_to_dest = calc_distance_lonlat(cur_lon, cur_lat, destination_lon,
+                                       destination_lat)
+
+    scored = []
+    for ch in raw_candidates:
+      ai = ch.get("AddressInfo") or {}
+      lon, lat = ai.get("Longitude"), ai.get("Latitude")
+      if lon is None or lat is None:
+        continue
+      lon, lat = float(lon), float(lat)
+
+      hop = calc_distance_lonlat(cur_lon, cur_lat, lon, lat)
+      to_dest = calc_distance_lonlat(lon, lat, destination_lon, destination_lat)
+
+      # ✅ progress filter: only keep candidates that move us closer
+      # try 5km first; if it prunes too hard, set to 0; if still wandering, set to 20
+      if to_dest > cur_to_dest - 5.0:
+        continue
+
+      lower_bound_total = total_distance + hop + to_dest
+      scored.append((to_dest, lower_bound_total, ch))
+
+    # Sort: prefer candidates nearer the destination; tie-break with shorter lower bound total
+    scored.sort(key=lambda t: (t[0], t[1]))
+
+    BRANCH = 120  # try 80, 120, 200
+    candidates = [ch for _, _, ch in scored[:BRANCH]]
     # print(
     #     "cur_soc", cur_soc,
     #     "max_leg_distance", round(max_leg_distance, 2),
@@ -399,9 +436,9 @@ if __name__ == "__main__":
       range_left=350,
       vehicle_range=350,
       desired_soc=0.2,
-      soc_buffer=(0.05,0.8),
+      soc_buffer=(0.2,0.8),
       trip_leniency=1.4,
-      max_stops=2,
+      max_stops=3,
       connection_types=None,
       include_amenities=amenities,
       min_charging_speed=0,
