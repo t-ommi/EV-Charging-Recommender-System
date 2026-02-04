@@ -7,6 +7,7 @@ from pymongo import MongoClient
 from try4.charger_search import filter_chargers
 from try4.geo_utilities import calc_distance_lonlat, geocode_uk_address
 from try4.mongo_client import ensure_geojson, ensure_2dsphere_index
+from try4.pareto_frontier import try_add_pareto
 
 class Amenities(NamedTuple): #Define the amenities that route will filter with
     food: bool
@@ -258,7 +259,7 @@ def route_finder(
 
     if soc_end >= desired_soc and total_distance + to_dest <= max_trip_dist:
       print("Found route " + str(route_id))
-      routes.append({
+      cand = ({
         "route_id": route_id,
         "total_distance": total_distance + to_dest,
         "total_stop_time": total_stop_time,
@@ -272,6 +273,8 @@ def route_finder(
           "soc_end": soc_end,
         }]
       })
+
+      try_add_pareto(routes, cand)
       route_id += 1
       #Don't return as we explore all options as longer routes may exist
 
