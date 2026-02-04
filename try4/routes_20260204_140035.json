@@ -1,0 +1,185 @@
+{
+  "Success": true,
+  "origin": "14 Shaftesbury Ave, Southampton",
+  "destination": "14 Sinclair Gardens, Bishopbriggs",
+  "origin_coords": {
+    "lat": 50.928345,
+    "lon": -1.3908155
+  },
+  "destination_coords": {
+    "lat": 55.9003219,
+    "lon": -4.215669
+  },
+  "direct_distance_km": 583.572055373874,
+  "max_total_distance_km": 817.0008775234236,
+  "vehicle information": {
+    "starting soc": 1.0,
+    "connection types": null,
+    "battery_capacity_kwh": 65,
+    "vehicle_range": 350
+  },
+  "constraints": {
+    "desired_SoC": 0.2,
+    "SoC_buffer": [
+      0.2,
+      0.8
+    ],
+    "trip_leniency": 1.4,
+    "minChargingSpeed": 0,
+    "exclude_private": true,
+    "max_stops": 3,
+    "amenities": [
+      false,
+      false,
+      false
+    ]
+  },
+  "routes_found": 2,
+  "routes": {
+    "route_id": 8,
+    "total_distance": 587.7508697949373,
+    "total_stop_time": 0.6577959487778996,
+    "num_stops": 3,
+    "legs": [
+      {
+        "type": "Drive",
+        "from": {
+          "lat": 50.928345,
+          "lon": -1.3908155
+        },
+        "to": {
+          "type": "charger",
+          "id": 41065,
+          "title": "Beeches Road Car Park",
+          "town": "Cirencester",
+          "postcode": "GL7 1BW",
+          "lat": 51.7166872451423,
+          "lon": -1.96053777810334,
+          "additional info": {
+            "connections": [
+              {
+                "ConnectionTypeID": 2,
+                "PowerKW": 50.0,
+                "CurrentTypeID": 30,
+                "Quantity": 1
+              },
+              {
+                "ConnectionTypeID": 33,
+                "PowerKW": 50.0,
+                "CurrentTypeID": 30,
+                "Quantity": 1
+              },
+              {
+                "ConnectionTypeID": 1036,
+                "PowerKW": 43.0,
+                "CurrentTypeID": 20,
+                "Quantity": 1
+              }
+            ],
+            "max_kw": 50.0,
+            "food": null,
+            "toilet": null,
+            "shops": null
+          }
+        },
+        "distance_km": 96.1843131547917,
+        "soc_start": 1.0,
+        "soc_end": 0.7251876767005951,
+        "stop_duration": 0.3572560202892263,
+        "total_stop_duration": 0.3572560202892263
+      },
+      {
+        "type": "Drive",
+        "from": {
+          "lat": 51.7166872451423,
+          "lon": -1.96053777810334
+        },
+        "to": {
+          "type": "charger",
+          "id": 160904,
+          "title": "Hilton Park Northbound Supercharger",
+          "town": "Essington",
+          "postcode": "WV11 2AT",
+          "lat": 52.644021,
+          "lon": -2.058587,
+          "additional info": {
+            "connections": [
+              {
+                "ConnectionTypeID": 27,
+                "PowerKW": 120.0,
+                "CurrentTypeID": 30,
+                "Quantity": 10
+              }
+            ],
+            "max_kw": 120.0,
+            "food": null,
+            "toilet": null,
+            "shops": null
+          }
+        },
+        "distance_km": 103.3312639980165,
+        "soc_start": 1,
+        "soc_end": 0.7047678171485243,
+        "stop_duration": 0.15991743237788264,
+        "total_stop_duration": 0.517173452667109
+      },
+      {
+        "type": "Drive",
+        "from": {
+          "lat": 52.644021,
+          "lon": -2.058587
+        },
+        "to": {
+          "type": "charger",
+          "id": 173982,
+          "title": "MFG BP/Costa Crow Orchard Service Station",
+          "town": "Wigan",
+          "postcode": "WN6 9RB",
+          "lat": 53.59095985649688,
+          "lon": -2.696719103604096,
+          "additional info": {
+            "connections": [
+              {
+                "ConnectionTypeID": 33,
+                "PowerKW": 150.0,
+                "CurrentTypeID": 30,
+                "Quantity": 8
+              },
+              {
+                "ConnectionTypeID": 2,
+                "PowerKW": 100.0,
+                "CurrentTypeID": 30,
+                "Quantity": 8
+              }
+            ],
+            "max_kw": 150.0,
+            "food": null,
+            "toilet": null,
+            "shops": null
+          }
+        },
+        "distance_km": 113.57970839717703,
+        "soc_start": 1,
+        "soc_end": 0.675486547436637,
+        "stop_duration": 0.1406224961107906,
+        "total_stop_duration": 0.6577959487778996
+      },
+      {
+        "type": "Finish",
+        "from": {
+          "lat": 53.59095985649688,
+          "lon": -2.696719103604096
+        },
+        "to": {
+          "type": "destination",
+          "name": "14 Sinclair Gardens, Bishopbriggs",
+          "lat": 55.9003219,
+          "lon": -4.215669
+        },
+        "distance_km": 274.65558424495214,
+        "soc_start": 1,
+        "soc_end": 0.2152697593001367
+      }
+    ]
+  }
+}

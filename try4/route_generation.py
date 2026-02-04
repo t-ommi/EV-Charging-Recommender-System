@@ -7,7 +7,7 @@ from pymongo import MongoClient
 from try4.charger_search import filter_chargers
 from try4.geo_utilities import calc_distance_lonlat, geocode_uk_address
 from try4.mongo_client import ensure_geojson, ensure_2dsphere_index
-from try4.pareto_frontier import try_add_pareto
+from try4.pareto_frontier import try_add_pareto, EPS_DIST_KM, EPS_TIME_H, EPS_STOPS
 
 class Amenities(NamedTuple): #Define the amenities that route will filter with
     food: bool
@@ -28,6 +28,7 @@ def route_finder(
     min_charging_speed: int,
     battery_capacity_kwh: float,
     per_leg_candidate_limit: int = 400,
+    branch_factor: int = 40,
     exclude_private: bool = True,
 
     mongo_uri: str = "mongodb://localhost:27017",
@@ -83,7 +84,9 @@ def route_finder(
   origin_coords = geocode_uk_address(origin)
   destination_coords = geocode_uk_address(destination)
   if origin_coords is None or destination_coords is None:
+    raise RuntimeError(f"Could not geocode destination: {destination}")
     return {"Success": False, "Reason": "Geocoding failed.", "Origin": origin, "Destination": destination}
+
 
   #Retrieve the latitude and longitude of addresses
   origin_lat, origin_lon = origin_coords
@@ -107,6 +110,8 @@ def route_finder(
 
   routes: List[Dict[str, Any]] = []
   route_id = 0
+  pruned = 0
+  expanded = 0
 
   def dfs(
       cur_lat: float,
@@ -246,6 +251,9 @@ def route_finder(
 
 
     nonlocal route_id
+    nonlocal pruned, expanded
+    expanded += 1
+
     #TODO: should be adjustable by the driver to prevent shortening battery lifespan
     recharged_soc = 1 #the level of soc to be charged at when stopping
 
@@ -254,6 +262,20 @@ def route_finder(
     if stops == 3:
       print(
         f"[debug] stops=3 reached to_dest={to_dest:.1f}km total={total_distance:.1f}km")
+      print(f"[debug] routes:{len(routes)}")
+
+    lb_distance = total_distance + to_dest   # can't finish shorter than this
+    lb_time = total_stop_time                # charging time can't decrease
+    lb_stops = stops                         # stops can't decrease
+
+    # If any Pareto route is already better than these lower bounds,
+    # then this branch can never produce a new Pareto-optimal route.
+    for r in routes:
+        if (r["total_distance"] <= lb_distance + EPS_DIST_KM  and
+            r["total_stop_time"] <= lb_time + EPS_TIME_H  and
+            r["num_stops"] <= lb_stops + EPS_STOPS):
+            pruned += 1
+            return # Stop exploring branch
 
     soc_end = cur_soc - (to_dest/vehicle_range) #SoC when reaching destination
 
@@ -263,6 +285,7 @@ def route_finder(
         "route_id": route_id,
         "total_distance": total_distance + to_dest,
         "total_stop_time": total_stop_time,
+        "num_stops": stops,
         "legs": legs + [{
           "type": "Finish",
           "from": {"lat": cur_lat, "lon": cur_lon},
@@ -274,8 +297,9 @@ def route_finder(
         }]
       })
 
-      try_add_pareto(routes, cand)
-      route_id += 1
+      kept = try_add_pareto(routes, cand)
+      if kept:
+        route_id += 1
       #Don't return as we explore all options as longer routes may exist
 
     if stops >= max_stops: # Stop exploring this branch as maximum allowed charging stops has been reached
@@ -294,7 +318,7 @@ def route_finder(
     raw_candidates = chargers_near(
         cur_lat, cur_lon,
         max_leg_distance, min_leg_distance,
-        limit=3000,  # try 3000-8000 depending on speed
+        limit=per_leg_candidate_limit,  # try 3000-8000 depending on speed
     )
 
     #Re-rank by "how close this candidate is to the destination"
@@ -318,12 +342,12 @@ def route_finder(
         continue
 
       lower_bound_total = total_distance + dist_to_rc + rc_to_dest
-      scored.append((to_dest, lower_bound_total, rc))
+      scored.append((rc_to_dest, lower_bound_total, rc))
 
-    # Sort: prefer candidates nearer the destination; tie-break with shorter lower bound total
+      # Sort: prefer candidates nearer the destination; tie-break with shorter lower bound total
     scored.sort(key=lambda t: (t[0], t[1]))
 
-    branch = 120 #How much to branch out
+    branch = branch_factor #How much to branch out
     candidates = [rc for _, _, rc in scored[:branch]] #Select only k number of candidates from list to search among
     # print(
     #     "cur_soc", cur_soc,
@@ -404,6 +428,8 @@ def route_finder(
       )
 
   dfs(origin_lat,origin_lon,start_soc,0.0,0.0,[],set(),0)
+  print("[debug] expanded:", expanded, "pruned:", pruned, "pareto:",
+        len(routes))
   return {
     "Success": True,
     "origin": origin,
@@ -434,7 +460,7 @@ def route_finder(
 if __name__ == "__main__":
   amenities = Amenities(food=False,toilet=False,shop=False)
   result = route_finder(
-      origin="16 Shaftesbury Ave, Southampton",
+      origin="14 Shaftesbury Ave, Southampton",
       destination="14 Sinclair Gardens, Bishopbriggs",
       range_left=350,
       vehicle_range=350,

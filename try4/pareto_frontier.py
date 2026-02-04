@@ -1,44 +1,52 @@
+# Small tolerances so routes that are "basically identical" aren't kept
 EPS_DIST_KM = 1.0
 EPS_TIME_H  = 0.05
+EPS_STOPS   = 0  # keep as 0 (stops are discrete)
 
-def dominates(a, b,
-              eps_dist=EPS_DIST_KM,
-              eps_time=EPS_TIME_H):
-    """Return True if route an epsilon-dominates route b."""
-    da, ta = a["total_distance"], a["total_stop_time"]
-    db, tb = b["total_distance"], b["total_stop_time"]
+def dominates(a, b, eps_dist=EPS_DIST_KM, eps_time=EPS_TIME_H, eps_stops=EPS_STOPS):
+    """
+    Return True if route `a` epsilon-dominates route `b`.
 
-    no_worse = (da <= db + eps_dist) and (ta <= tb + eps_time)
-    strictly_better = (da < db - eps_dist) or (ta < tb - eps_time)
+    Minimisation on:
+      - total_distance
+      - total_stop_time
+      - num_stops
+    """
+    da, ta, sa = a["total_distance"], a["total_stop_time"], a["num_stops"]
+    db, tb, sb = b["total_distance"], b["total_stop_time"], b["num_stops"]
+
+    # A must be no worse on all objectives (within tolerance)
+    no_worse = (da <= db + eps_dist) and (ta <= tb + eps_time) and (sa <= sb + eps_stops)
+    # A must be strictly better in at least one objective
+    strictly_better = (da < db - eps_dist) or (ta < tb - eps_time) or (sa < sb - eps_stops)
     return no_worse and strictly_better
 
 
-def try_add_pareto(pareto, cand,
-                   eps_dist=EPS_DIST_KM,
-                   eps_time=EPS_TIME_H,
-                   pareto_max=5000):
+def try_add_pareto(pareto, cand, pareto_max=5000,
+                   eps_dist=EPS_DIST_KM, eps_time=EPS_TIME_H, eps_stops=EPS_STOPS):
     """
-    Try to add candidate route to Pareto set.
-    Mutates `pareto` list in-place.
-    Returns True if kept, False if discarded.
+    Attempt to insert `cand` into the Pareto frontier list `pareto`.
+
+    - Removes routes dominated by `cand`
+    - Rejects `cand` if it is dominated
+    - Keeps frontier size bounded
     """
 
-    # reject if dominated by any existing
+    #If any existing route in pareto dominates candidate -> discard
     for r in pareto:
-        if dominates(r, cand, eps_dist, eps_time):
+        if dominates(r, cand, eps_dist, eps_time, eps_stops):
             return False
 
-    # otherwise remove routes dominated by candidate
+    #Remove routes that the candidate dominates
     kept = []
     for r in pareto:
-        if not dominates(cand, r, eps_dist, eps_time):
+        if not dominates(cand, r, eps_dist, eps_time, eps_stops):
             kept.append(r)
     kept.append(cand)
     pareto[:] = kept
 
-    # optional hard cap to prevent runaway
     if len(pareto) > pareto_max:
-        pareto.sort(key=lambda x: (x["total_distance"], x["total_stop_time"]))
+        pareto.sort(key=lambda x: (x["num_stops"], x["total_stop_time"], x["total_distance"]))
         del pareto[pareto_max:]
 
     return True
