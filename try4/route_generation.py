@@ -312,7 +312,7 @@ def route_finder(
       dist_to_rc = calc_distance_lonlat(cur_lon, cur_lat, rc_lon, rc_lat)
       rc_to_dest = calc_distance_lonlat(rc_lon, rc_lat, destination_lon, destination_lat)
 
-      #only keep candidates that move us closer
+      #Check if candidate chargers moves closer to destination
       #if it prunes too hard, set to 0; if still wandering, set to 20
       if rc_to_dest > cur_to_dest - 5.0:
         continue
@@ -323,8 +323,8 @@ def route_finder(
     # Sort: prefer candidates nearer the destination; tie-break with shorter lower bound total
     scored.sort(key=lambda t: (t[0], t[1]))
 
-    branch = 120
-    candidates = [rc for _, _, rc in scored[:branch]]
+    branch = 120 #How much to branch out
+    candidates = [rc for _, _, rc in scored[:branch]] #Select only k number of candidates from list to search among
     # print(
     #     "cur_soc", cur_soc,
     #     "max_leg_distance", round(max_leg_distance, 2),
