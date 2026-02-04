@@ -287,41 +287,41 @@ def route_finder(
       if max_leg_distance <= 0: #Stop exploring as vehicle is unable to reach any chargers due to insufficient SoC
         return
 
-    # 1) Fetch a larger pool so we don't miss the "northbound corridor" chargers
+    # Fetch a larger pool so we don't miss chargers closer to destination
     raw_candidates = chargers_near(
         cur_lat, cur_lon,
         max_leg_distance, min_leg_distance,
         limit=3000,  # try 3000-8000 depending on speed
     )
 
-    # 2) Re-rank by "how close this candidate is to the destination"
+    #Re-rank by "how close this candidate is to the destination"
     cur_to_dest = calc_distance_lonlat(cur_lon, cur_lat, destination_lon,
                                        destination_lat)
 
     scored = []
-    for ch in raw_candidates:
-      ai = ch.get("AddressInfo") or {}
-      lon, lat = ai.get("Longitude"), ai.get("Latitude")
-      if lon is None or lat is None:
+    for rc in raw_candidates:
+      ai = rc.get("AddressInfo") or {}
+      rc_lon, rc_lat = ai.get("Longitude"), ai.get("Latitude")
+      if rc_lon is None or rc_lat is None:
         continue
-      lon, lat = float(lon), float(lat)
+      rc_lon, rc_lat = float(rc_lon), float(rc_lat)
 
-      hop = calc_distance_lonlat(cur_lon, cur_lat, lon, lat)
-      to_dest = calc_distance_lonlat(lon, lat, destination_lon, destination_lat)
+      dist_to_rc = calc_distance_lonlat(cur_lon, cur_lat, rc_lon, rc_lat)
+      rc_to_dest = calc_distance_lonlat(rc_lon, rc_lat, destination_lon, destination_lat)
 
-      # ✅ progress filter: only keep candidates that move us closer
-      # try 5km first; if it prunes too hard, set to 0; if still wandering, set to 20
-      if to_dest > cur_to_dest - 5.0:
+      #only keep candidates that move us closer
+      #if it prunes too hard, set to 0; if still wandering, set to 20
+      if rc_to_dest > cur_to_dest - 5.0:
         continue
 
-      lower_bound_total = total_distance + hop + to_dest
-      scored.append((to_dest, lower_bound_total, ch))
+      lower_bound_total = total_distance + dist_to_rc + rc_to_dest
+      scored.append((to_dest, lower_bound_total, rc))
 
     # Sort: prefer candidates nearer the destination; tie-break with shorter lower bound total
     scored.sort(key=lambda t: (t[0], t[1]))
 
-    BRANCH = 120  # try 80, 120, 200
-    candidates = [ch for _, _, ch in scored[:BRANCH]]
+    branch = 120
+    candidates = [rc for _, _, rc in scored[:branch]]
     # print(
     #     "cur_soc", cur_soc,
     #     "max_leg_distance", round(max_leg_distance, 2),
