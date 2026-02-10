@@ -3,6 +3,7 @@ import requests
 from typing import Tuple, List, Dict, Any
 
 LatLon = Tuple[float, float]
+OSRM_BASE = "http://localhost:5001"
 
 def haversine_m(lat1, lon1, lat2, lon2) -> float:
     """Great-circle distance in metres."""
@@ -53,13 +54,13 @@ def point_along_polyline(coords_lonlat: List[Tuple[float, float]], target_m: flo
     end_lon, end_lat = coords_lonlat[-1]
     return (end_lat, end_lon)
 
-def osrm_route(origin: LatLon, dest: LatLon, base_url: str = "https://router.project-osrm.org") -> Dict[str, Any]:
+def osrm_route(origin: LatLon, dest: LatLon) -> Dict[str, Any]:
     """
     origin/dest are (lat, lon)
     """
     (olat, olon) = origin
     (dlat, dlon) = dest
-    url = f"{base_url}/route/v1/driving/{olon},{olat};{dlon},{dlat}"
+    url = f"{OSRM_BASE}/route/v1/driving/{olon},{olat};{dlon},{dlat}"
     params = {
         "overview": "full",
         "geometries": "geojson",
