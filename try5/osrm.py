@@ -73,10 +73,10 @@ def osrm_route(origin: LatLon, dest: LatLon) -> Dict[str, Any]:
         raise RuntimeError(f"OSRM error: {data}")
     return data["routes"][0]
 
-def point_x_miles_routes(origin: LatLon, dest: LatLon, x_miles: float) -> LatLon:
+def point_x_miles_routes(origin: LatLon, dest: LatLon, x_km: float) -> LatLon:
     route = osrm_route(origin, dest)
     coords = route["geometry"]["coordinates"]  # list of [lon, lat]
-    target_m = x_miles * 1609.344 #convert to metres
+    target_m = x_km * 1000 #convert to metres
     return point_along_polyline([(c[0], c[1]) for c in coords], target_m)
 
 # ---- Example ----
