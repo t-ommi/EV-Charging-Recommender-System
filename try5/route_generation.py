@@ -402,8 +402,33 @@ def route_finder(
 
   dfs(origin_lat,origin_lon,start_soc,0.0,0.0,0.0,[],set(),0)
 
+  print("[debug] expanded:", expanded, "pruned:", pruned, "pareto:",
+        len(routes))
   return {
     "Success": True,
+    "origin": origin,
+    "destination": destination,
+    "origin_coords": {"lat": origin_lat, "lon": origin_lon},
+    "destination_coords": {"lat": destination_lat, "lon": destination_lon},
+    "osrm_distance_km": osrm_distance_m/1000,
+    "max_total_distance_km": max_distance_m/1000,
+    "vehicle information": {
+      "starting soc": start_soc,
+      "connection types": connection_types,
+      "battery_capacity_kwh": battery_capacity_kwh,
+      "vehicle_range": vehicle_range_km,
+    },
+    "constraints": {
+      "desired_SoC": desired_soc,
+      "SoC_buffer": soc_buffer,
+      "trip_leniency": trip_leniency,
+      "minChargingSpeed": min_charging_speed,
+      "exclude_private": exclude_private,
+      "max_stops": max_stops,
+      "amenities": include_amenities,
+    },
+    "routes_found": len(routes),
+    "routes": routes[0] if routes else None,
   }
 
 if __name__ == "__main__":
