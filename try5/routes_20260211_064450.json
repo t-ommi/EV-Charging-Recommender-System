@@ -1,0 +1,68 @@
+{
+  "Success": true,
+  "origin": "14 Shaftesbury Ave, Southampton",
+  "destination": "Downing Street, London",
+  "origin_coords": {
+    "lat": 50.928345,
+    "lon": -1.3908155
+  },
+  "destination_coords": {
+    "lat": 51.5032088,
+    "lon": -0.1271283
+  },
+  "osrm_distance_km": 128.0228,
+  "max_total_distance_km": 179.23191999999997,
+  "vehicle information": {
+    "starting soc": 1.0,
+    "connection types": [
+      25,
+      33,
+      2,
+      3
+    ],
+    "battery_capacity_kwh": 65,
+    "vehicle_range": 350
+  },
+  "constraints": {
+    "desired_SoC": 0.2,
+    "SoC_buffer": [
+      0.2,
+      0.8
+    ],
+    "trip_leniency": 1.4,
+    "minChargingSpeed": 0,
+    "exclude_private": true,
+    "max_stops": 3,
+    "amenities": [
+      false,
+      false,
+      false
+    ]
+  },
+  "routes_found": 12,
+  "routes": {
+    "route_id": 0,
+    "total_distance": 128.0228,
+    "total_stop_time": 0.0,
+    "total_cost": 0.0,
+    "num_stops": 0,
+    "legs": [
+      {
+        "type": "Finish",
+        "from": {
+          "lat": 50.928345,
+          "lon": -1.3908155
+        },
+        "to": {
+          "type": "destination",
+          "name": "Downing Street, London",
+          "lat": 51.5032088,
+          "lon": -0.1271283
+        },
+        "distance_km": 128.0228,
+        "soc_start": 1.0,
+        "soc_end": 0.6342205714285715
+      }
+    ]
+  }
+}
