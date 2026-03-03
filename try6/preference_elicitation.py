@@ -3,16 +3,23 @@ import pandas as pd
 from numpy.random import default_rng
 
 
-def generate_estimators(seed,w_vector_size,ranges, amount):
+def generate_estimators(seed,w_vector_size, amount, simplex=True,ranges=None):
     estimators = []
     rng = default_rng(seed)
     for _ in range(amount):
         raw = rng.random(w_vector_size)
+        print(raw)
         weights = np.empty(w_vector_size, dtype=float)
 
-        for j in range(w_vector_size):
-            low, high = ranges[j]
-            weights[j] = ((high - low) * raw[j]) + low
+        if not simplex:
+            for j in range(w_vector_size):
+                low, high = ranges[j]
+                weights[j] = ((high - low) * raw[j]) + low
+        else:
+            weights = rng.dirichlet(np.ones(w_vector_size))
+            weights[-1] = 1.0 - weights[:-1].sum()
+            print(sum(weights))
+
         estimators.append({"weights": weights, "score": 0})
     return estimators
 
@@ -79,11 +86,30 @@ def import_routes(file):
 
     return routes_matrix, route_ids
 
+def normalise_routes(routes, lower_is_better=None):
+    routes = np.asarray(routes, dtype=float)
+
+    mins = routes.min(axis=0)
+    maxs = routes.max(axis=0)
+
+    ranges = maxs - mins
+    ranges[ranges == 0] = 1.0
+
+    normalised = (routes - mins) / ranges
+
+    if lower_is_better is not None:
+        for i, flag in enumerate(lower_is_better):
+            if flag:
+                normalised[:, i] = 1 - normalised[:, i]
+
+    return normalised
+
 if __name__ == '__main__':
-    set_estimators = generate_estimators(42,4,[(34,65),(45,23),(1,10),(10,50)], 4)
+    set_estimators = generate_estimators(42,4,4,True,[(34,65),(45,23),(1,10),(10,50)], )
     print(set_estimators)
 
     routes_list, route_ids = import_routes("routes_summary.csv")
+    norm_routes = normalise_routes(routes_list)
     updated = evaluation_one(313, routes_list, route_ids, set_estimators)
     print(updated)
 
