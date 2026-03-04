@@ -1,0 +1,44 @@
+{
+  "Success": true,
+  "origin": "14 Shaftesbury Ave, Southampton",
+  "destination": "14 Sinclair Gardens, Bishopbriggs",
+  "origin_coords": {
+    "lat": 50.928345,
+    "lon": -1.3908155
+  },
+  "destination_coords": {
+    "lat": 55.9003219,
+    "lon": -4.215669
+  },
+  "osrm_distance_km": 12465.6011,
+  "max_total_distance_km": 17451.841539999998,
+  "vehicle information": {
+    "starting soc": 1.0,
+    "connection types": [
+      25,
+      33,
+      2,
+      3
+    ],
+    "battery_capacity_kwh": 65,
+    "vehicle_range": 350
+  },
+  "constraints": {
+    "desired_SoC": 0.2,
+    "SoC_buffer": [
+      0.2,
+      0.8
+    ],
+    "trip_leniency": 1.4,
+    "minChargingSpeed": 0,
+    "exclude_private": true,
+    "max_stops": 3,
+    "amenities": [
+      false,
+      false,
+      false
+    ]
+  },
+  "routes_found": 0,
+  "routes": []
+}
