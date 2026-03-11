@@ -206,7 +206,7 @@ def generation(num_est, estimators, bags, route_history, random_perc=0.4, simple
   return estimators
 
 
-def elicit_preferences(route_id, routes, seed = 42, w_vector_size = 3, num_est = 10, simplex=True, iterations = 5, lower_is_better = None, random_perc = 0.4, fail_thresh=5,num_choices=5):
+def elicit_preferences_online_estimators(route_id, routes, seed = 42, w_vector_size = 3, num_est = 10, simplex=True, iterations = 5, lower_is_better = None, random_perc = 0.4, fail_thresh=5,num_choices=5):
     routes = np.asarray(routes, dtype=float)
     route_id = np.asarray(route_id)
     norm_routes = normalise_routes(routes, lower_is_better)
@@ -315,7 +315,7 @@ if __name__ == '__main__':
  [589.64171082,2.63366437,85.47417804],
  [600.66744302,2.86337688,66.12894266],
  [604.87155669,1.7373633,71.18181846],
- [604.985666,     1.73711596,70.65719165],
+ [604.985666,1.73711596,70.65719165],
  [605.01189094,1.73699534,70.65228536],
  [600.14494346,4.09087329,63.71944235],
  [586.69995774,4.95079218,77.11353893],
@@ -353,8 +353,9 @@ if __name__ == '__main__':
  [605.05523538,1.73737436,70.66770209],
  [605.08129601,1.73725313,70.66277098]]
 
-pred_weights = elicit_preferences(route_ids,route_matrices,42,3,100,True,10,[True,True,True],0.4,5,5)
+pred_weights = elicit_preferences_online_estimators(route_ids,route_matrices,42,3,100,True,10,[True,True,True],0.4,5,5)
 print(pred_weights)
+
 #   # set_estimators = generate_estimators(42, 4, 1000, True)
 #   #
 #   weight = [0.4,0.2,0.3,0.1]
