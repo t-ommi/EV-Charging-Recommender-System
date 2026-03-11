@@ -288,7 +288,7 @@ if __name__ == '__main__':
     norm_routes = normalise_routes(dedup_routes, [True, True, True, True])
 
     top_routes = evaluation(5, norm_routes, dedup_route_ids, # IMPORTANT: use dedup ids consistently
-    set_estimators, 5, routes_original_df=df_dedup, rewards=(4,2,0,-2,-4),export_weight_vector=np.array([0.7, 0.1, 0.2, 0.0]), random=False, seed =42)
+    set_estimators, 5, routes_original_df=df_dedup, rewards=(8,4,0,-4,-8),export_weight_vector=np.array([0.7, 0.1, 0.2, 0.0]), random=True, seed =16)
 
     top_ids, _, _, utilities = top_routes
     results_df = df_dedup.loc[top_ids].copy()
