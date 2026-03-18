@@ -14,7 +14,7 @@ def generate_estimators(seed, w_vector_size, amount, simplex=True, ranges=None):
             for j in range(w_vector_size):
                 low, high = ranges[j]
                 weights[j] = ((high - low) * raw[j]) + low
-        else: #If simplex is requeseted, ignore ranges
+        else: #If simplex is requested, ignore ranges
             weights = rng.dirichlet(np.ones(w_vector_size))
 
         estimators.append({"weights": weights, "success": 0, "fail": 0})
@@ -36,10 +36,10 @@ def calc_all_route_utility(routes, estimator):
     routes = np.asarray(routes)
     return routes @ estimator["weights"]
 
-def calc_utility_for_weight_vector(routes, weight_vector):
+def calc_utility(routes, w_vector):
     routes = np.asarray(routes)
-    weight_vector = np.asarray(weight_vector, dtype=float)
-    return routes @ weight_vector
+    w_vector = np.asarray(w_vector, dtype=float)
+    return routes @ w_vector
 
 def predict(routes, routes_id, estimator, top_k=3):
     """
@@ -83,12 +83,13 @@ estimators, rewards=(5, 3, 1), iteration: int = None):
 
     """
     top_k = len(rewards)
+    route_chosen = int(route_chosen)
 
     for est in estimators:
         ranked_ids = predict(route_choices, route_choices_id, est, top_k=top_k)
 
         for rank, rid in enumerate(ranked_ids):
-            if rid == route_chosen and rank < len(rewards):
+            if int(rid) == route_chosen and rank < len(rewards):
                 if iteration is None:
                     est["success"] += rewards[rank]
                 else:
@@ -98,15 +99,14 @@ estimators, rewards=(5, 3, 1), iteration: int = None):
     return estimators
 
 
-def route_selection(routes, routes_ids, estimators, top_k=3, random=True, seed=42):
+def generate_choices(routes, aggregated_weights, num_choices=3, random=True, seed=42):
     """
     Select the top_k routes, based on the best estimators where high-performing estimators are weighted more heavily
     Parameters
     ----------
     routes
-    routes_ids
-    estimators
-    top_k
+    aggregated_weights
+    num_choices
     random
     seed
 
@@ -114,44 +114,85 @@ def route_selection(routes, routes_ids, estimators, top_k=3, random=True, seed=4
     -------
     ids of top_k routes, routes parameters, the ranking from aggregated utility, utility score
     """
-    routes = np.asarray(routes)
-    routes_ids = np.asarray(routes_ids)
-    total_utility = np.zeros(routes.shape[0], dtype=float)
+    rng = default_rng(seed)
+    routes = np.asarray(routes, dtype=float)
+    total_utility = calc_utility(routes, aggregated_weights)
 
-    for est in estimators:
-        fitness = max(est["success"], 0)  # + 1
-        total_utility += (fitness * calc_all_route_utility(routes, est))
+    best_idx = int(np.argmax(total_utility))
+    remaining_idxs = np.delete(np.arange(len(routes)), best_idx)
 
-
-    ranked_all = np.argsort(total_utility)[::-1]
-
-    if not random:
-        ranked_pos = ranked_all[:top_k]
+    if random:
+        other_idx = rng.choice(remaining_idxs, size=num_choices - 1,replace=False)
     else:
-        rng = np.random.default_rng(seed)
+        sorted_remaining = remaining_idxs[np.argsort(total_utility[remaining_idxs])[::-1]]
+        other_idx = sorted_remaining[:num_choices - 1]
 
-        # always keep the best route
-        best_pos = ranked_all[0]
+    return best_idx, other_idx
 
-        # remaining candidate positions
-        remaining_pos = ranked_all[1:]
+def route_choice(best_idx, other_idxs, r_ids, routes, norm_routes, ground_truth, predicted_w_vector, manual,routes_df=None):
+    """
 
-        n_random = min(top_k - 1, len(remaining_pos))
+    Parameters
+    ----------
+    routes_df
+    best_idx
+    other_idxs
+    r_ids
+    routes
+    norm_routes
+    ground_truth
+    predicted_w_vector
+    manual
 
-        if n_random > 0:
-            random_pos = rng.choice(remaining_pos, size=n_random, replace=False)
-            ranked_pos = np.concatenate(([best_pos], random_pos))
-        else:
-            ranked_pos = np.array([best_pos])
+    Returns
+    -------
 
-    selected_ids = routes_ids[ranked_pos]
-    selected_routes = routes[ranked_pos]
+    """
 
-    return selected_ids, selected_routes, ranked_pos, total_utility[ranked_pos]
+    routes = np.asarray(routes, dtype=float)
+    r_ids = np.asarray(r_ids, dtype=int)
+    norm_routes = np.asarray(norm_routes, dtype=float)
+
+    indices = [best_idx] + list(np.atleast_1d(other_idxs))
+
+    # Pre-compute given weight utilities for the displayed routes
+    predicted_utilities = None
+    ground_truth_utilities = None
+    if predicted_w_vector is not None:
+        predicted_utilities = calc_utility(norm_routes[indices],predicted_w_vector)
+    if ground_truth is not None:
+        ground_truth_utilities = calc_utility(norm_routes[indices],ground_truth)
 
 
-def preference_elicitation_fixed(iterations, routes, routes_ids, estimators, top_k,
-                                 routes_original_df, rewards=(5, 3, 1),
+    if manual:
+        print("\nRoutes to choose from:\n")
+
+        for i, idx in enumerate(indices, start=1):
+            rid = r_ids[idx]
+            print(f"[{i}] Route ID: {rid}")
+            if routes_df is not None and rid in routes_df.index:
+                row = routes_df.loc[rid]
+                for col, val in row.items():
+                    print(f"    {col}: {val}")
+            else:
+                print(f"    Values: {routes[idx]}")
+            if predicted_utilities is not None:
+                print(f"    Predicted Weight Utility: {predicted_utilities[i - 1]:.4f}")
+            if ground_truth_utilities is not None:
+                print(f"    Ground Truth Utility:     {ground_truth_utilities[i - 1]:.4f}")
+            print("-" * 30)
+
+        chosen_id = int(input("Choose a route (route_id): ").strip())
+        chosen_idx = indices[np.where(r_ids[indices] == chosen_id)[0][0]]
+    else:
+        best_local = int(np.argmax(ground_truth_utilities))
+        chosen_idx = indices[best_local]
+        chosen_id = int(r_ids[chosen_idx])
+
+    return chosen_id, chosen_idx
+
+def preference_elicitation_fixed(iterations, routes, routes_ids, estimators, num_choices,
+                                 routes_df=None, rewards=(5, 3, 1),
                                  lower_is_better=None,
                                  export_weight_vector=None, random=True, seed=42,manual=True):
     """
@@ -162,8 +203,8 @@ def preference_elicitation_fixed(iterations, routes, routes_ids, estimators, top
     routes
     routes_ids
     estimators
-    top_k
-    routes_original_df
+    num_choices
+    routes_df
     rewards
     export_weight_vector
     random
@@ -178,32 +219,28 @@ def preference_elicitation_fixed(iterations, routes, routes_ids, estimators, top
 
     # Deduplicate
     routes, routes_ids = remove_duplicate_routes(routes, routes_ids)
-    routes_original_df = routes_original_df.loc[routes_ids]
-
+    routes_df = routes_df.loc[routes_ids]
     # Normalise
     routes_norm = normalise_routes(routes, lower_is_better)
 
+
     for i in range(iterations):
-        chosen_ids, chosen_norm, chosen_pos, route_utilities = route_selection(
-        routes_norm, routes_ids, estimators, top_k, random, seed + i)
+        aggregated_weights = calc_aggregated_weight_vector(estimators)
 
-        result_df = routes_original_df.loc[chosen_ids].copy()
-        result_df["route_utility"] = route_utilities
-        result_df["given_weight_utility"] = calc_utility_for_weight_vector(chosen_norm, export_weight_vector)
+        #chosen_ids, chosen_norm, chosen_pos, route_utilities
+        best_route_idx, other_route_idx = generate_choices(routes_norm, aggregated_weights, num_choices, random, seed + i)
+        chosen_id, chosen_idx = route_choice(best_route_idx, other_route_idx,routes_ids,routes,routes_norm,ground_truth=export_weight_vector,predicted_w_vector = aggregated_weights,manual =manual,routes_df=routes_df)
 
-        if manual:
-            print("\nIteration", i)
-            print("Top choices (original values):")
-            print(result_df.to_string())
-            route_chosen = int(input("Choose a route (route_id): ").strip())
-        else:
-            highest_utility_idx = result_df["given_weight_utility"].idxmax()
-            route_chosen = highest_utility_idx
-
-        evaluation_one_borda(route_chosen, chosen_norm, chosen_ids, estimators,
+        display_indices = [best_route_idx] + list(np.atleast_1d(other_route_idx))
+        chosen_norm = routes_norm[display_indices]
+        chosen_ids = routes_ids[display_indices]
+        evaluation_one_borda(chosen_id, chosen_norm, chosen_ids, estimators,
                              rewards, i)
-
-        calc_aggregated_weight_vector(estimators)
+        best_est = best_estimator(estimators)
+        print("\nBest estimator so far:")
+        print(f"Score: {best_est['success']:.4f}")
+        print(f"Weights: {np.round(best_est['weights'], 4)}")
+        print(f"Iteration: {i}")
         # # ---- EXPORT CSV HERE ----
         # filename = f"iteration_{i}_routes.csv"
         #
@@ -225,7 +262,7 @@ def preference_elicitation_fixed(iterations, routes, routes_ids, estimators, top
         # export_df.to_csv(filename, index=True)
         # #--------------------------
 
-    return route_selection(routes_norm, routes_ids, estimators, top_k, random, seed)
+    return calc_aggregated_weight_vector(estimators)
 
 
 def import_routes(file):
@@ -289,22 +326,25 @@ def import_routes_df(file):
     df = pd.read_csv(file).set_index("route_id")
     return df
 
+def best_estimator(estimators):
+    best_est = max(estimators, key=lambda est: est["success"])
+    return best_est
 
 if __name__ == '__main__':
-    set_estimators = generate_estimators(42, 4, 1000, True)
+    set_estimators = generate_estimators(42, 4, 2500, True)
     weights_est = np.stack(
     [e["weights"] for e in set_estimators])  # shape (amount, w_vector_size)
 
-    df = import_routes_df("routes_summary.csv")
-    routes_list = df.to_numpy()  # dedup using the numpy helper, but keep ids
-    route_ids = df.index.to_numpy()
+    route_df = import_routes_df("routes_summary.csv")
+    routes_list = route_df.to_numpy()
+    route_ids = route_df.index.to_numpy()
 
     top_routes = preference_elicitation_fixed(
-        5, routes_list, route_ids,
+        25, routes_list, route_ids,
         set_estimators, 5,
-        routes_original_df=df,  # pass the full df, not pre-deduped
+        routes_df=route_df,
         lower_is_better=[True, True, True, True],
         rewards=(8, 4, 0, -4, -8),
         export_weight_vector=np.array([0.7, 0.1, 0.2, 0.0]),
-        random=True, seed=16
+        random=True, seed=42,manual=False
     )

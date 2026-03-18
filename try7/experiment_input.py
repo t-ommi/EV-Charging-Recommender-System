@@ -75,7 +75,6 @@ if __name__ == '__main__':
                 preference_elicitation_evolutionary(route_id=None,routes=None,seed=seed,w_vector_size=w_vector_size,num_est=n_estimators,simplex=simplex,random_perc=random_perc,fail_thresh=fail_threshold,num_choices=top_k)
                 #--TODO: will need to input the folder/directory to store data into
                 #TODO: will need to create routes for preference elicitation to use. DECIDE whether or not to stick to one route or change for each replication
-                #-------TODO: evolutionary PE uses route generation to get routes, while fixed PE imports routes from csv file... SOLUTION?: Use a parameter that checks if it's a csv or a tuple (origin, dest)
 
 
 
