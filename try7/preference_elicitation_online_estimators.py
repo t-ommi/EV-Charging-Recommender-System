@@ -1,25 +1,8 @@
 import numpy as np
 import pandas as pd
-from numpy.ma.core import argmax
 from numpy.random import default_rng
+from preference_elicitation import generate_estimators
 
-
-def generate_estimators(seed, w_vector_size, amount, simplex=True, ranges=None):
-    estimators = []
-    rng = default_rng(seed)
-    for _ in range(amount):
-        raw = rng.random(w_vector_size)
-        weights = np.empty(w_vector_size, dtype=float)
-
-        if not simplex:
-            for j in range(w_vector_size):
-                low, high = ranges[j]
-                weights[j] = ((high - low) * raw[j]) + low
-        else:
-            weights = rng.dirichlet(np.ones(w_vector_size))
-
-        estimators.append({"weights": weights, "success": 1, "fail": 0})
-    return estimators
 
 
 def normalise_routes(routes, lower_is_better=None):
@@ -206,9 +189,10 @@ def generation(num_est, estimators, bags, route_history, random_perc=0.4, simple
   return estimators
 
 
-def elicit_preferences_online_estimators(route_id, routes, seed = 42, w_vector_size = 3, num_est = 10, simplex=True, iterations = 5, lower_is_better = None, random_perc = 0.4, fail_thresh=5,num_choices=5):
+def preference_elicitation_evolutionary(route_id, routes, seed = 42, w_vector_size = 3, num_est = 10, simplex=True, iterations = 5, lower_is_better = None, random_perc = 0.4, fail_thresh=5, num_choices=5):
     routes = np.asarray(routes, dtype=float)
     route_id = np.asarray(route_id)
+    routes, route_id = remove_duplicate_routes(routes, route_id)
     norm_routes = normalise_routes(routes, lower_is_better)
     estimators = generate_estimators(seed, w_vector_size, num_est, simplex)
     route_history = []
@@ -352,8 +336,8 @@ if __name__ == '__main__':
  [604.94204627,1.73762511,71.18895601],
  [605.05523538,1.73737436,70.66770209],
  [605.08129601,1.73725313,70.66277098]]
-
-pred_weights = elicit_preferences_online_estimators(route_ids,route_matrices,42,3,100,True,10,[True,True,True],0.4,5,5)
+estimators = generate_estimators(42,3,100,True,ranges=None)
+pred_weights = preference_elicitation_evolutionary(route_ids, route_matrices, 42, 3, 100, True, 10, [True, True, True], 0.4, 5, 5)
 print(pred_weights)
 
 #   # set_estimators = generate_estimators(42, 4, 1000, True)

@@ -80,9 +80,6 @@ def route_finder(origin: str, destination: str, trip_leniency: float, range_left
     destination_lat, destination_lon = destination_coords
 
     osrm_fastest_route = osrm_route((origin_lat, origin_lon), (destination_lat, destination_lon))
-    # TODO remove this example when needed
-    # waitrose_route = {'geometry': {'coordinates': [[-1.391044, 50.928379], [-1.391119, 50.928178], [-1.391204, 50.927962], [-1.391392, 50.927484], [-1.391422, 50.927418], [-1.391461, 50.927366], [-1.39148, 50.927342], [-1.391514, 50.927301], [-1.391411, 50.927246], [-1.391293, 50.927183], [-1.391112, 50.927076], [-1.391073, 50.927055], [-1.391034, 50.927034], [-1.390995, 50.927013], [-1.390849, 50.926952], [-1.390932, 50.926921], [-1.391019, 50.926886], [-1.391062, 50.926866], [-1.391105, 50.926846], [-1.391287, 50.926763], [-1.39146, 50.926672], [-1.391639, 50.926578], [-1.391664, 50.926564], [-1.391688, 50.926551], [-1.391742, 50.926523], [-1.392011, 50.926355], [-1.392077, 50.926312], [-1.392216, 50.926219], [-1.392468, 50.926027], [-1.392674, 50.925854], [-1.392981, 50.925581], [-1.393002, 50.925563], [-1.393021, 50.925545], [-1.393268, 50.925315], [-1.393377, 50.925216], [-1.393438, 50.925161], [-1.393557, 50.925053], [-1.393851, 50.924769], [-1.393879, 50.924742], [-1.393974, 50.92465], [-1.394115, 50.924695], [-1.394146, 50.924705], [-1.394277, 50.924747], [-1.394308, 50.924757], [-1.394472, 50.924809], [-1.39457, 50.92484], [-1.394674, 50.924873], [-1.394809, 50.924916], [-1.394978, 50.924693], [-1.395078, 50.924615], [-1.395179, 50.924536], [-1.395133, 50.924469]], 'type': 'LineString'}, 'legs': [{'steps': [], 'distance': 649.1, 'duration': 118.5, 'summary': '', 'weight': 3391.7}], 'distance': 649.1, 'duration': 118.5, 'weight_name': 'routability', 'weight': 3391.7}
-    # osrm_fastest_route = waitrose_route
 
     osrm_distance_km = osrm_fastest_route['distance'] / 1000
     print(osrm_distance_km)
@@ -327,6 +324,19 @@ def route_finder(origin: str, destination: str, trip_leniency: float, range_left
             "minChargingSpeed": min_charging_speed, "exclude_private": exclude_private, "max_stops": max_stops,
             "amenities": include_amenities, }, "routes_found": len(routes), "routes": routes, }
 
+def results_csv(file, routes_json):
+    routes = routes_json.get("routes", [])
+    with open(file, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+
+        writer.writerow(["route_id", "total_distance_km", "total_stop_time_h", "total_cost", "num_stops"])
+
+        for r in routes:
+            writer.writerow([r.get("route_id"), r.get("total_distance"), r.get("total_stop_time"), r.get("total_cost"),
+                r.get("num_stops"), ])
+
+    print(f"[debug] CSV written to {file}")
+    return routes
 
 if __name__ == "__main__":
     amenities = Amenities(food=False, toilet=False, shop=False)
@@ -346,8 +356,8 @@ if __name__ == "__main__":
 
     # ---- CSV Export in main ----
     csv_file = "../try7/routes_summary.csv"
+    routes = results_csv(csv_file, result)
 
-    routes = result.get("routes", [])
     routes_for_pref = [
         {
             "route_id": r["route_id"],
@@ -358,13 +368,4 @@ if __name__ == "__main__":
         for r in routes
     ]
 
-    with open(csv_file, "w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
 
-        writer.writerow(["route_id", "total_distance_km", "total_stop_time_h", "total_cost", "num_stops"])
-
-        for r in routes:
-            writer.writerow([r.get("route_id"), r.get("total_distance"), r.get("total_stop_time"), r.get("total_cost"),
-                r.get("num_stops"), ])
-
-    print(f"[debug] CSV written to {csv_file}")

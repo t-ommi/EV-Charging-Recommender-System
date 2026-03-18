@@ -17,7 +17,7 @@ def generate_estimators(seed, w_vector_size, amount, simplex=True, ranges=None):
         else:
             weights = rng.dirichlet(np.ones(w_vector_size))
 
-        estimators.append({"weights": weights, "score": 0})
+        estimators.append({"weights": weights, "success": 0, "fail": 0})
     return estimators
 
 
@@ -90,9 +90,9 @@ estimators, rewards=(5, 3, 1), iteration: int = None):
         for rank, rid in enumerate(ranked_ids):
             if rid == route_chosen and rank < len(rewards):
                 if iteration is None:
-                    est["score"] += rewards[rank]
+                    est["success"] += rewards[rank]
                 else:
-                    est["score"] = ((est["score"] * iteration) + rewards[
+                    est["success"] = ((est["success"] * iteration) + rewards[
                         rank]) / (iteration + 1)
                 break
     return estimators
@@ -119,7 +119,7 @@ def route_selection(routes, routes_ids, estimators, top_k=3, random=True, seed=4
     total_utility = np.zeros(routes.shape[0], dtype=float)
 
     for est in estimators:
-        fitness = max(est["score"], 0)  # + 1
+        fitness = max(est["success"], 0)  # + 1
         total_utility += (fitness * calc_all_route_utility(routes, est))
 
 
@@ -192,7 +192,7 @@ routes_original_df, rewards=(5, 3, 1), export_weight_vector=None, random = True,
         total_fitness = 0
 
         for est in estimators:
-            fitness = max(est["score"], 0)
+            fitness = max(est["success"], 0)
             effective_weights += fitness * est["weights"]
             total_fitness += fitness
 
@@ -208,7 +208,7 @@ routes_original_df, rewards=(5, 3, 1), export_weight_vector=None, random = True,
         # Compute aggregated utility for ALL routes, not only top_k
         all_total_utility = np.zeros(routes_norm.shape[0], dtype=float)
         for est in estimators:
-            fitness = max(est["score"], 0)
+            fitness = max(est["success"], 0)
             all_total_utility += fitness * calc_all_route_utility(routes_norm, est)
 
         export_df = routes_original_df.copy()
