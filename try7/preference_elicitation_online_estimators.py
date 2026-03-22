@@ -146,10 +146,12 @@ random_perc=0.4, fail_thresh=5, num_choices=5, random=True, export_weight_vector
                                       fail_thresh, seed)
         estimators = generation(num_est, estimators, bags, route_history,
                                 random_perc, simplex, seed=seed)
-        print(sum(bags[0]) / len(bags[0]))
-        print(sum(bags[1]) / len(bags[1]))
-        print(sum(bags[2]) / len(bags[2]))
-        # print(np.mean([e["weights"][0] for e in estimators]))
+        print("bag mean      ", np.mean(bags[0]), np.mean(bags[1]),
+              np.mean(bags[2]))
+        print("current est   ", np.mean([e["weights"][0] for e in estimators]),
+              np.mean([e["weights"][1] for e in estimators]),
+              np.mean([e["weights"][2] for e in estimators]))
+        print("predicted     ", predict_weights(estimators, 3))
 
     return predict_weights(estimators, w_vector_size)
 
