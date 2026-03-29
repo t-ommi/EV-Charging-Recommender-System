@@ -1,11 +1,14 @@
 import numpy as np
 import pandas as pd
 from numpy.random import default_rng
-from preference_elicitation import generate_estimators, remove_duplicate_routes, \
+
+from try8.preferences.estimators import generate_estimators, \
+    sample_weight_vector
+from try8.preferences.routes_handling import remove_duplicate_routes, \
     normalise_routes, generate_choices, route_choice
 
 
-def predict_weights(estimators, w_size):
+def predict_weights(estimators, w_size, weight_mode="uniform_signed"):
     weight = np.zeros(w_size, dtype=float)
     total_success = 0.0
 
@@ -15,16 +18,23 @@ def predict_weights(estimators, w_size):
         total_success += s
 
     if total_success == 0:
-        # fallback: uniform weights rather than divide-by-zero
-        return np.ones(w_size, dtype=float) / w_size
+        if not estimators:
+            if weight_mode == "dirichlet":
+                return np.ones(w_size, dtype=float) / w_size
+            return np.zeros(w_size, dtype=float)
+
+        fallback = np.mean(
+            [np.asarray(est["weights"], dtype=float) for est in estimators],
+            axis=0,
+        )
+
+        if weight_mode == "dirichlet":
+            s = fallback.sum()
+            return fallback / s if s > 0 else np.ones(w_size, dtype=float) / w_size
+
+        return fallback
 
     return weight / total_success
-
-
-def calc_utility(routes, w_vector):
-    routes = np.asarray(routes, dtype=float)
-    w_vector = np.asarray(w_vector, dtype=float)
-    return routes @ w_vector
 
 
 def best_route(routes, routes_id, weight):
@@ -32,133 +42,123 @@ def best_route(routes, routes_id, weight):
     routes_id = np.asarray(
     routes_id)  # holds corresponding route index from database
 
-    utilities = calc_utility(routes, weight)
+    utilities = routes @ weight
     best_idx = int(np.argmax(utilities))  # row index in routes
 
     return best_idx, routes_id[best_idx], float(utilities[best_idx])
 
-def calc_success(route_history, est):
+
+def calc_success(route_history, est, norm_routes):
+    """
+    Count exact successes across the full history.
+    route_history stores tuples of:
+        (chosen_idx, choice_set_idx)
+    where:
+        chosen_idx     = global row index of the chosen route
+        choice_set_idx = list of global row indices shown in that interaction
+    """
     w = np.asarray(est["weights"], dtype=float)
-
     success = 0
-    for chosen, predicted, randoms in route_history:
-        chosen = np.asarray(chosen, dtype=float)
-        predicted = np.asarray(predicted, dtype=float)
-        randoms = np.asarray(randoms, dtype=float)
 
-        options = np.vstack([predicted, randoms])  # combine
+    for chosen_idx, choice_set_idx in route_history:
+        choice_set_idx = np.asarray(choice_set_idx, dtype=int)
+        options = norm_routes[choice_set_idx]  # shape: (theta, n_features)
         utilities = options @ w
-        ranked_idx = np.argsort(-utilities)
+        local_best = int(np.argmax(utilities))
+        estimated_best_global = int(choice_set_idx[local_best])
 
-        chosen_idx = None
-        for i, opt in enumerate(options):
-            if np.allclose(opt, chosen):
-                chosen_idx = i
-                break
+        if estimated_best_global == int(chosen_idx):
+            success += 1
 
-        if chosen_idx is None:
-            continue
-
-        rank_position = np.where(ranked_idx == chosen_idx)[0][0]
-
-        score = (len(options) - rank_position) / len(options)
-        success += score
     return success
 
 
-def evaluation(estimators, bags, route_history, fail_thresh, seed=42):
-    rng = default_rng(seed)
+def evaluation(estimators, route_history, norm_routes, fail_thresh):
     failed_estimators = []
+    bags = [[] for _ in range(norm_routes.shape[1])]
     for est in estimators:
-        success_est = calc_success(route_history, est)
-        p_save = success_est / len(route_history)  # probability in [0,1]
-        if rng.random() < p_save:
+        est["success"] = calc_success(route_history, est, norm_routes)
+        if est["success"] > 0:
             w = np.asarray(est["weights"], dtype=float)
+            reps = int(est["success"])
             for j in range(len(w)):
-                bags[j].append(float(w[j]))
+                bags[j].extend([float(w[j])] * reps)
         else:
             est["fail"] += 1
-            if est["fail"] >= fail_thresh:
+            if est["fail"] > fail_thresh:
                 failed_estimators.append(est)
     failed_ids = {id(e) for e in failed_estimators}
     estimators = [e for e in estimators if id(e) not in failed_ids]
     return estimators, bags
 
 
-def generation(num_est, estimators, bags, route_history, random_perc=0.4,
-simplex=True, seed=42):
-    generated = 0
-    random_limit = int((num_est - len(estimators)) * random_perc)
+def generation(num_est, estimators, bags, route_history, norm_routes,
+random_perc=0.4, seed=42, weight_mode="uniform_signed", ranges=None):
     rng = default_rng(seed)
-
+    num_missing = num_est - len(estimators)
+    random_limit = int(num_missing * random_perc)
+    generated = 0
     while len(estimators) < num_est:
-        w = np.empty(len(bags), dtype=float)
-        for j in range(len(bags)):
-            if (len(bags[j]) == 0) or (generated < random_limit):
-                w[j] = rng.random()
-            else:
-                w[j] = rng.choice(bags[j])
+        use_random_vector = generated < random_limit or any(
+        len(bag) == 0 for bag in bags)
 
-        if simplex:
-            s = w.sum()
-            w = (w / s) if s > 0 else (np.ones_like(w) / len(w))
+        if use_random_vector:
+            w = sample_weight_vector(rng, w_vector_size=len(bags),
+            weight_mode=weight_mode, ranges=ranges, )
+        else:
+            w = np.array([rng.choice(bag) for bag in bags], dtype=float)
 
-        success_est = calc_success(route_history, {"weights": w})
-        p_save = success_est / len(route_history)  # probability in [0,1]
-        if rng.random() < p_save:
+            # When using simplex / Dirichlet-style weights, re-normalise mixtures
+            # drawn from the bags so they remain on the simplex.
+            if (weight_mode == "dirichlet"):
+                s = w.sum()
+                w = (w / s) if s > 0 else (np.ones_like(w) / len(w))
+        success_est = calc_success(route_history, {"weights": w}, norm_routes)
+        # deterministic acceptance: keep only estimators with at least one success
+        if success_est > 0:
             estimators.append({"weights": w, "success": success_est, "fail": 0})
             generated += 1
-
     return estimators
 
 
 def preference_elicitation_evolutionary(route_id, routes, seed=42,
-w_vector_size=3, num_est=10, simplex=True, iterations=5, lower_is_better=None,
-random_perc=0.4, fail_thresh=5, num_choices=5, random=True, export_weight_vector=None,manual=True, route_df=None):
+w_vector_size=3, num_est=10, iterations=5, lower_is_better=None,
+random_perc=0.4, fail_thresh=5, num_choices=5, random=True,
+export_weight_vector=None, manual=True, route_df=None, weight_mode="uniform_signed",
+ranges=None):
     # Deduplicate routes
     routes, route_id = remove_duplicate_routes(routes, route_id)
     # Normalise routes
     norm_routes = normalise_routes(routes, lower_is_better)
 
-    estimators = generate_estimators(seed, w_vector_size, num_est, simplex)
+    estimators = generate_estimators(seed, w_vector_size, num_est,
+    ranges=ranges, weight_mode=weight_mode)
     route_history = []
     bags = [[] for _ in range(w_vector_size)]
 
     for i in range(iterations):
-        predicted_weight = predict_weights(estimators, w_vector_size)
-        print(predicted_weight)
+        predicted_weight = predict_weights(estimators, w_vector_size,weight_mode=weight_mode)
 
         best_route_idx, other_route_idx = generate_choices(norm_routes,
                                                            predicted_weight,
                                                            num_choices, random,
                                                            seed + i)
         chosen_id, chosen_idx = route_choice(best_route_idx, other_route_idx,
-                                             route_id, routes,norm_routes,export_weight_vector,predicted_weight,manual,route_df)
+                                             route_id, routes, norm_routes,
+                                             export_weight_vector,
+                                             predicted_weight, manual, route_df)
 
         # ----- Save results -----
-        predicted_route = routes[best_route_idx]
-        random_routes = routes[other_route_idx]
-        route_history.append(
-        (routes[chosen_idx], predicted_route, random_routes))
+        choice_set_idx = [best_route_idx] + list(other_route_idx)
+        route_history.append((chosen_idx, choice_set_idx))
         # --------------------
 
-        estimators, bags = evaluation(estimators, bags, route_history,
-                                      fail_thresh, seed)
+        estimators, bags = evaluation(estimators, route_history, norm_routes, fail_thresh)
         estimators = generation(num_est, estimators, bags, route_history,
-                                random_perc, simplex, seed=seed)
-        print("bag mean      ", np.mean(bags[0]), np.mean(bags[1]),
-              np.mean(bags[2]))
-        print("current est   ", np.mean([e["weights"][0] for e in estimators]),
-              np.mean([e["weights"][1] for e in estimators]),
-              np.mean([e["weights"][2] for e in estimators]))
-        print("predicted     ", predict_weights(estimators, 3))
-
-    return predict_weights(estimators, w_vector_size)
-
-
-def calc_all_route_utility(routes, estimator):
-    routes = np.asarray(routes)
-    return routes @ estimator["weights"]
+        norm_routes, random_perc, seed=seed + i, weight_mode=weight_mode,
+        ranges=ranges)
+        print(predict_weights(estimators, w_vector_size,weight_mode=weight_mode))
+    return predict_weights(estimators, w_vector_size,weight_mode=weight_mode)
 
 
 def routes_formatter(routes):
@@ -286,52 +286,22 @@ if __name__ == '__main__':
                       columns=["total_distance", "total_stop_time",
                                "total_cost"])
     df.index.name = "route_id"
-
-    estimators = generate_estimators(42, 3, 250, True, ranges=None)
-    pred_weights = preference_elicitation_evolutionary(route_ids,
-                                                       route_matrices, 42, 3,
-                                                       1000, True, 50,
-                                                       [True, True, True], 0.4,
-                                                       5, 5,route_df=df,export_weight_vector=np.array([0.7,0.1,0.2]),manual=False)
+    pred_weights = preference_elicitation_evolutionary(route_id=route_ids,
+                                                       routes=route_matrices,
+                                                       seed=42, w_vector_size=3,
+                                                       num_est=1000,
+                                                       iterations=50,
+                                                       lower_is_better=[True,
+                                                                        True,
+                                                                        True],
+                                                       random_perc=0.4,
+                                                       fail_thresh=5,
+                                                       num_choices=5,
+                                                       route_df=df,
+                                                       export_weight_vector=np.array(
+                                                       [0.7, 0.1, 0.2]),
+                                                       manual=False,
+                                                       weight_mode="uniform_signed",
+                                                       ranges=None,
+                                                       random=True)
     print(pred_weights)
-
-#   # set_estimators = generate_estimators(42, 4, 1000, True)
-#   #
-#   weight = [0.4,0.2,0.3,0.1]
-#
-#   df = import_routes_df("routes_summary.csv")
-#   routes_list = df.to_numpy()  # dedup using the numpy helper, but keep ids
-#   route_ids = df.index.to_numpy()
-#   dedup_routes, dedup_route_ids = remove_duplicate_routes(routes_list,route_ids)
-#   df_dedup = df.loc[dedup_route_ids] # build a deduped DF for printing original values
-#   norm_routes = normalise_routes(dedup_routes,[True,True,True,True])
-#   print(norm_routes)
-#
-#   print(generate_choices(norm_routes, dedup_route_ids, weight,3))
-#
-#   #
-#   # top_routes = evaluation(
-#   #     5,
-#   #     norm_routes,
-#   #     dedup_route_ids,  # IMPORTANT: use dedup ids consistently
-#   #     set_estimators,
-#   #     5,
-#   #     routes_original_df=df_dedup,
-#   #     rewards=(5, 3, 1)
-#   # )
-#   #
-#   # top_ids, _, _, utilities = top_routes
-#   # results_df = df_dedup.loc[top_ids].copy()
-#   # results_df["route_utility"] = utilities
-#   # print(results_df)
-#
-#
-# ###OLD CODE###
-# # def evaluation(route_chosen, routes, estimators):
-# #     updated = []
-# #     for weights,score in estimators:
-# #         est_route = predict(routes, (weights,score))
-# #         if est_route == route_chosen:
-# #             score += 1
-# #         updated.append((weights,score))
-# #     return updated
