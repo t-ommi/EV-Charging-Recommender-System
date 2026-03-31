@@ -4,12 +4,16 @@ import os
 import numpy as np
 import pandas as pd
 
-from try8.preferences.estimators import generate_estimators
-from try8.preferences.routes_handling import remove_duplicate_routes, normalise_routes, \
-    generate_choices, route_choice, import_routes_df
+from try8.experiment_execution.experiment_output import export
+from try8.preferences.estimators import generate_estimators, \
+    aggregate_weight_vector
+from try8.preferences.routes_handling import remove_duplicate_routes, \
+    normalise_routes, generate_choices, route_choice, import_routes_df, \
+    best_route_from_weights
 
 
-def predict(routes: np.ndarray, routes_id: np.ndarray, estimator: dict, top_k: int = 3) -> np.ndarray:
+def predict(routes: np.ndarray, routes_id: np.ndarray, estimator: dict,
+top_k: int = 3) -> np.ndarray:
     """
     Given an estimator, predict the estimator's best route with its utility function
 
@@ -42,8 +46,8 @@ def predict(routes: np.ndarray, routes_id: np.ndarray, estimator: dict, top_k: i
     return ranked_ids[:top_k]
 
 
-def evaluation_one(route_chosen, route_choices, route_choices_id,
-estimators, rewards=(5, 3, 1), iteration: int = None):
+def evaluation_one(route_chosen, route_choices, route_choices_id, estimators,
+rewards=(5, 3, 1), iteration: int = None):
     """
     Score estimators using a rank-based reward scheme
 
@@ -83,19 +87,21 @@ estimators, rewards=(5, 3, 1), iteration: int = None):
         # predict the top_k routes this estimator would have ranked highest
         ranked_ids = predict(route_choices, route_choices_id, est, top_k=top_k)
 
+        reward = 0.0
         for rank, rid in enumerate(ranked_ids):
             if int(rid) == route_chosen and rank < len(rewards):
-                if iteration is None: # cumulative mode: add reward directly to the running total
-                    est["success"] += rewards[rank]
-                else: # running average mode: fold reward into the mean without storing history
-                    est["success"] = ((est["success"] * iteration) + rewards[rank]) / (iteration + 1)
-                break # each estimator can only receive one reward per iteration
+                reward = rewards[rank]
+                break  # each estimator can only receive one reward per iteration
+
+        if iteration is None:  # cumulative mode: add reward directly to the running total
+            est["success"] += reward
+        else:  # running average mode: fold reward (including zeros) into the mean
+            est["success"] = ((est["success"] * iteration) + reward) / (iteration + 1)
     return estimators
 
-def preference_elicitation_fixed(iterations, routes, routes_ids, estimators, num_choices,
-                                 routes_df=None, rewards=(5, 3, 1),
-                                 lower_is_better=None,
-                                 export_weight_vector=None, random=True, seed=42,manual=True,export_file=None,selection=(False,100)):
+
+def preference_elicitation_fixed(routes: dict, estimators_params: dict,
+route_selection_params: dict, experiment_params: dict, seed: int = 42):
     """
     Run the iterative preference elicitation loop for a fixed number of rounds.
 
@@ -110,40 +116,48 @@ def preference_elicitation_fixed(iterations, routes, routes_ids, estimators, num
 
     Parameters
     ----------
-    iterations : int
-        Number of elicitation rounds to run.
-    routes : array of shape (n_routes, n_features)
-        Raw route feature matrix. Duplicates are removed and values are normalised.
-    routes_ids
-        Route ID array
-    estimators
-        The estimator ensemble.
-    num_choices : int
-        Number of routes to present to the user per iteration.
-    routes_df : pd.DataFrame or None
-        DataFrame indexed by route ID for human-readable display.
-    rewards
-        Ranked reward values. The length also determines how many predicted ranks are eligible for a reward.
-    lower_is_better
-        Per-feature direction flag.
-        ``True`` inverts that column so that lower raw values map to higher normalised scores
-        (e.g., cost, travel time).
-        ``None`` treats all features as higher-is-better.
-    export_weight_vector : np.ndarray of shape (n_features,) or None
-        Ground-truth weight vector for display or automatic simulation.
-    random : bool
-        Choice-set selection strategy.
-        ``True`` samples non-best routes randomly; ``False`` selects greedily.
+    routes : dict
+        Dictionary containing all route information
+        - "routes_ids" : array
+            Route ID array
+        - "routes_matrix" : array (n_routes, n_features)
+            Raw route feature matrix
+        - "routes_df" : pd.DataFrame
+            DataFrame indexed by route ID"
+        - "lower_is_better" : tuple[bool]
+            Per-feature direction flag.
+            ``True`` inverts that column so that lower raw values map to higher normalised scores
+            (e.g., cost, travel time).
+            ``None`` treats all features as higher-is-better.
+    estimators_params : dict
+        Configuration dictionary with the following required keys:
+        - "num_est" : int
+            Number of estimators to generate.
+        - "w_vector_params" : dict
+            Parameter dictionary passed to ``sample_weight_vector``.
+        - selection : tuple(bool, int)
+            A selection strategy for estimators when calculating the aggregate weight vector.
+                selection[0] - if true, uses the k highest scoring estimators. Else, false uses the highest scoring estimator and estimators within k% of highest.
+                selection[1] - k
+    route_selection_params : dict
+        - iterations : int
+            Number of elicitation rounds to run.
+        - num_choices : int
+            Number of routes to present to the user per iteration.
+        - rewards
+            Ranked reward values. The length also determines how many predicted ranks are eligible for a reward.
+        - random : bool
+            Choice-set selection strategy.
+            ``True`` samples non-best routes randomly; ``False`` selects greedily.
+    experiment_params : dict
+        - export_weight_vector : np.ndarray of shape (n_features,) or None
+            Ground-truth weight vector for display or automatic simulation.
+        - manual : bool
+            ``True`` for interactive user input; ``False`` to simulate with ``export_weight_vector``.
+        - export_file : str
+            Export file path.
     seed : int
         Base RNG seed. Iteration ``i`` uses ``seed`` + ``i``.
-    manual : bool
-        ``True`` for interactive user input; ``False`` to simulate with ``export_weight_vector``.
-    export_file : str
-        Export file path.
-    selection : tuple(bool, int)
-        A selection strategy for estimators when calculating the aggregate weight vector.
-        selection[0] - if true, uses the k highest scoring estimators. Else, false uses the highest scoring estimator and estimators within k% of highest.
-        selection[1] - k
 
     Returns
     -------
@@ -152,107 +166,59 @@ def preference_elicitation_fixed(iterations, routes, routes_ids, estimators, num
     """
 
     # Remove duplicate routes
-    routes, routes_ids = remove_duplicate_routes(routes, routes_ids)
-    routes_df = routes_df.loc[routes_ids]
+    routes["routes_matrix"], routes["routes_ids"] = remove_duplicate_routes(
+    routes=routes)
+    routes["routes_df"] = routes["routes_df"].loc[routes["routes_ids"]]
     # Normalise
-    routes_norm = normalise_routes(routes, lower_is_better)
+    routes_norm = normalise_routes(routes=routes)
 
+    estimators = generate_estimators(seed=seed,
+                                     estimator_params=estimators_params)
 
-    for i in range(iterations):
+    predicted_weights = aggregate_weight_vector(estimators=estimators,
+                                                estimator_params=estimators_params)
+
+    for i in range(route_selection_params["iterations"]):
         # recompute the aggregated vector each round as estimator scores change
-        aggregated_weights = calc_aggregated_weight_vector(estimators,selection)
 
-        best_route_idx, other_route_idx = generate_choices(routes_norm, aggregated_weights, num_choices, random, seed + i) # seed + i ensures each iteration gets a different random choice set
-        chosen_id, chosen_idx = route_choice(best_route_idx, other_route_idx,routes_ids,routes,routes_norm,ground_truth=export_weight_vector,predicted_w_vector = aggregated_weights,manual =manual,routes_df=routes_df)
+        best_route_idx, other_route_idx = generate_choices(
+        routes_matrix=routes_norm, aggregated_weights=predicted_weights,
+        route_selection_params=route_selection_params,
+        seed=seed + i)  # seed + i ensures each iteration gets a different random choice set
+
+        chosen_id, chosen_idx = route_choice(best_idx=best_route_idx,
+                                             other_idxs=other_route_idx,
+                                             routes=routes,
+                                             norm_routes=routes_norm,
+                                             ground_truth=experiment_params[
+                                                 "ground_truth"],
+                                             predicted_w_vector=predicted_weights,
+                                             manual=experiment_params["manual"])
 
         # reconstruct the displayed subset so evaluation sees the same routes the user saw
-        display_indices = [best_route_idx] + list(np.atleast_1d(other_route_idx))
+        display_indices = [best_route_idx] + list(
+        np.atleast_1d(other_route_idx))
         chosen_norm = routes_norm[display_indices]
-        chosen_ids = routes_ids[display_indices]
+        chosen_ids = routes["routes_ids"][display_indices]
 
-        evaluation_one(chosen_id, chosen_norm, chosen_ids, estimators,
-                             rewards, i)
-        best_est = best_estimator(estimators)
+        evaluation_one(route_chosen=chosen_id, route_choices=chosen_norm,
+                       route_choices_id=chosen_ids, estimators=estimators,
+                       rewards=route_selection_params["rewards"], iteration=i)
 
-        if i+1 == iterations:
-            print("\nBest estimator so far:")
-            print(f"Score: {best_est['success']:.4f}")
-            print(f"Weights: {np.round(best_est['weights'], 4)}")
-            print(f"Iteration: {i}")
-            print(export_weight_vector)
-        # # ---- EXPORT CSV HERE ----
-        # filename = f"iteration_{i}_routes.csv"
-        #
-        # # Compute aggregated utility for ALL routes, not only top_k
-        # all_total_utility = np.zeros(routes_norm.shape[0], dtype=float)
-        # for est in estimators:
-        #     fitness = max(est["success"], 0)
-        #     all_total_utility += fitness * calc_all_route_utility(routes_norm, est)
-        #
-        # export_df = routes_original_df.copy()
-        # export_df["aggregated_utility"] = all_total_utility
-        #
-        # # Optional: utility from a specific weight vector
-        # if export_weight_vector is not None:
-        #     export_df["given_weight_utility"] = calc_utility_for_weight_vector(
-        #         routes_norm, export_weight_vector
-        #     )
-        #
-        # export_df.to_csv(filename, index=True)
-        # #--------------------------
+        #update the predicted weights after evaluating estimators
+        predicted_weights = aggregate_weight_vector(estimators=estimators,
+                                                    estimator_params=estimators_params)
+
+        ### ------ Experiment Data Exporting ------ ###
+        data = data_package(routes,routes_norm,experiment_params,predicted_weights,estimators, chosen_idx)
+        export(experiment_params["export_file"], iteration=i+1,data=data)
+
+        ### ------------------------------------------------ ###
 
 
-    # final call recomputes and returns the aggregated vector after all rounds
-    return calc_aggregated_weight_vector(estimators,selection)
 
-def calc_aggregated_weight_vector(estimators,selection):
-    """
-    Compute the fitness-weighted average of all or a selection of estimator weight vectors.
-
-    Each estimator contributes to the aggregate in proportion to its ``"success"``
-    score (clamped to zero for negative values). The result is the ensemble's
-    current best estimate of the user's latent preference weights.
-
-    Parameters
-    ----------
-    estimators : list of dict
-        The full estimator ensemble.
-    selection : tuple(bool,int)
-        A selection strategy.
-        selection[0] - if true, uses the k highest scoring estimators. Else, false uses the highest scoring estimator and estimators within k% of highest.
-        selection[1] - k
-
-    Returns
-    -------
-    aggregated_w_vector: np.ndarray of shape (n_features,)
-        The fitness-weighted aggregate weight vector.
-    """
-    if selection[0]:
-        # Top-k mode: pick the k highest-scoring estimators
-        scores = np.array([est["success"] for est in estimators])
-        top_k_indices = np.argsort(scores)[::-1][:selection[1]]
-        selected = [estimators[i] for i in top_k_indices]
-    else:
-        # Threshold mode: pick the best estimator plus any within k% of its score
-        scores = np.array([est["success"] for est in estimators])
-        best_score = scores.max()
-        threshold = best_score * (1 - selection[1] / 100)
-        selected = [est for est, score in zip(estimators, scores) if
-                    score >= threshold]
-
-    effective_weights = np.zeros_like(selected[0]["weights"])  # initialise to zero, matching the weight vector shape
-    total_fitness = 0
-
-    for est in estimators:
-        fitness = max(est["success"], 0) # clamp negative scores to zero so poor estimators don't pull the vector in the wrong direction
-        effective_weights += fitness * est["weights"]
-        total_fitness += fitness
-
-    if total_fitness > 0:
-        # normalise by total fitness to produce a weighted average rather than a weighted sum
-        effective_weights /= total_fitness
-
-    return effective_weights
+    # returns the aggregated vector after all rounds
+    return predicted_weights
 
 def best_estimator(estimators):
     """
@@ -275,19 +241,73 @@ def best_estimator(estimators):
     best_est = max(estimators, key=lambda est: est["success"])
     return best_est
 
-if __name__ == '__main__':
-    set_estimators = generate_estimators(42, 4, 50, None,"dirichlet")
+def data_package(routes, routes_norm, experiment_params, predicted_weights, estimators, chosen_idx):
+    def as_feature_array(values):
+        return np.asarray(values, dtype=float).tolist()
 
+    def route_payload(idx, vector=None):
+        payload = {
+            "route_id": int(routes["routes_ids"][idx]),
+            "features": as_feature_array(routes["routes_matrix"][idx]),
+            "norm_features": as_feature_array(routes_norm[idx]),
+        }
+        if vector is not None:
+            payload["vector"] = np.asarray(vector, dtype=float).tolist()
+        return payload
+
+    gt_info = None
+    if experiment_params["ground_truth"] is not None:
+        gt_info = best_route_from_weights(
+            experiment_params["ground_truth"],
+            routes
+        )
+
+    agg_info = best_route_from_weights(predicted_weights, routes)
+
+    best_est = best_estimator(estimators)
+    best_info = best_route_from_weights(best_est["weights"], routes)
+
+    data = {
+        "gt": (
+            route_payload(
+                gt_info["idx"],
+                vector=experiment_params["ground_truth"]
+            )
+            if gt_info is not None
+            else {
+                "vector": None,
+                "route_id": None,
+                "features": None,
+                "norm_features": None,
+            }
+        ),
+        "chosen": route_payload(chosen_idx),
+        "agg": route_payload(agg_info["idx"], vector=predicted_weights),
+        "best": route_payload(best_info["idx"], vector=best_est["weights"]),
+    }
+
+    return data
+
+if __name__ == '__main__':
+    est_params = {"num_est": 5000, "selection": (True, 100),
+                  "w_vector_params": {"weight_mode": "dirichlet",
+                                      "w_vector_size": 4, "ranges": None, }}
+
+    r_selection_params = {"iterations": 25, "num_choices": 5,
+                          "rewards": (8, 4, 0, -4, -8), "random": True, }
+
+    exp_params = {"ground_truth": np.array([0.7, 0.1, 0.2, 0.0]),
+                  "manual": False, "export_file": "export.csv"}
     route_df = import_routes_df("../../route_folder/sougla.csv")
     routes_list = route_df.to_numpy()
     route_ids = route_df.index.to_numpy()
 
-    top_routes = preference_elicitation_fixed(
-        25, routes_list, route_ids,
-        set_estimators, 5,
-        routes_df=route_df,
-        lower_is_better=[True, True, True, True],
-        rewards=(8, 4, 0, -4, -8),
-        export_weight_vector=np.array([0.7, 0.1, 0.2, 0.0]),
-        random=True, seed=42,manual=False
-    )
+    route = {"routes_ids": route_ids, "routes_matrix": routes_list,
+             "routes_df": route_df,
+             "lower_is_better": [True, True, True, True], }
+
+    top_routes = preference_elicitation_fixed(routes=route,
+                                              estimators_params=est_params,
+                                              route_selection_params=r_selection_params,
+                                              experiment_params=exp_params,
+                                              seed=42)

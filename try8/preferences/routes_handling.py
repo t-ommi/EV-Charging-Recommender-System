@@ -34,7 +34,7 @@ def routes_formatter(routes):
     rt_matrices = np.array(rt_matrices)
     return rt_ids, rt_matrices
 
-def normalise_routes(routes, lower_is_better=None):
+def normalise_routes(routes: dict):
     """
     Min-max normalise each feature column of the route matrix to ``[0, 1]``.
 
@@ -44,27 +44,33 @@ def normalise_routes(routes, lower_is_better=None):
 
     Parameters
     ----------
-    routes : array-like of shape (n_routes, n_features)
-        Raw route feature matrix.
-    lower_is_better : list of bool or None, optional
-        Per-feature direction flag. Must have length ``n_features`` when provided.
-        ``None`` applies no inversion (all features treated as higher-is-better).
-
+    routes : dict
+        Dictionary containing all route information
+        - "routes_ids" : array
+            Route ID array
+        - "routes_matrix" : array (n_routes, n_features)
+            Raw route feature matrix
+        - "routes_df" : pd.DataFrame
+            DataFrame indexed by route ID"
+        - "lower_is_better" : tuple[bool]
+            Per-feature direction flag. Must have length ``n_features`` when provided.
+            ``None`` applies no inversion (all features treated as higher-is-better).
     Returns
     -------
     normalised: np.ndarray of shape (n_routes, n_features)
         The normalised (and optionally inverted) route feature matrix.
 
     """
-    routes = np.asarray(routes, dtype=float)
+    routes_matrix = np.asarray(routes["routes_matrix"], dtype=float)
+    lower_is_better = routes["lower_is_better"]
 
-    mins = routes.min(axis=0)
-    maxs = routes.max(axis=0)
+    mins = routes_matrix.min(axis=0)
+    maxs = routes_matrix.max(axis=0)
 
     ranges = maxs - mins
     ranges[ranges == 0] = 1.0 # avoid division by zero for constant columns; they will normalise to 0.0
 
-    normalised = (routes - mins) / ranges # scale each column to [0, 1]
+    normalised = (routes_matrix - mins) / ranges # scale each column to [0, 1]
 
 
     if lower_is_better is not None:
@@ -74,7 +80,7 @@ def normalise_routes(routes, lower_is_better=None):
 
     return normalised
 
-def remove_duplicate_routes(routes, route_id):
+def remove_duplicate_routes(routes: dict):
     """
     Remove rows with identical feature vectors from the route matrix.
 
@@ -84,10 +90,11 @@ def remove_duplicate_routes(routes, route_id):
 
     Parameters
     ----------
-    routes : array of shape (n_routes, n_features)
-        Route feature matrix, which may contain duplicate rows.
-    route_id : array of shape (n_routes,)
-        Route ID array
+    routes : dict
+        Dictionary containing all route information
+        - "routes_ids" : array, Route ID array
+        - "routes_matrix" : array (n_routes, n_features), Raw route feature matrix
+        - "routes_df" : pd.DataFrame, DataFrame indexed by route ID"
 
     Returns
     -------
@@ -96,16 +103,16 @@ def remove_duplicate_routes(routes, route_id):
     route_id : np.ndarray of shape (n_unique,)
         Route IDs for the surviving (unique) rows.
     """
-    routes = np.asarray(routes)
-    route_id = np.asarray(route_id)
+    routes_matrix = np.asarray(routes["routes_matrix"])
+    route_ids = np.asarray(routes["routes_ids"])
 
     # np.unique returns the index of the first occurrence of each unique row
-    _, unique_idx = np.unique(routes, axis=0, return_index=True)
+    _, unique_idx = np.unique(routes_matrix, axis=0, return_index=True)
     unique_idx = np.sort(unique_idx) # restore original row order, as np.unique sorts lexicographically
 
-    return routes[unique_idx], route_id[unique_idx]
+    return routes_matrix[unique_idx], route_ids[unique_idx]
 
-def generate_choices(routes, aggregated_weights, num_choices=3, random=True, seed=42):
+def generate_choices(routes_matrix, aggregated_weights, route_selection_params:dict, seed=42):
     """
     Select the set of routes to present to the user for the current iteration.
 
@@ -115,16 +122,20 @@ def generate_choices(routes, aggregated_weights, num_choices=3, random=True, see
 
     Parameters
     ----------
-    routes : array-like of shape (n_routes, n_features)
-        Normalised route feature matrix.
+    routes_matrix : array-like of shape (n_routes, n_features)
+        Route feature matrix.
     aggregated_weights : np.ndarray of shape (n_features,)
         The ensemble's current aggregated weight vector
-    num_choices : int
-        Total number of routes to include in the choice set.
-    random : bool
-        If True, the non-best routes are randomly sampled without
-        replacement from the remaining pool.
-        If False, the next-highest utility routes are chosen greedily.
+    route_selection_params : dict
+        - iterations : int
+            Number of elicitation rounds to run.
+        - num_choices : int
+            Number of routes to present to the user per iteration.
+        - rewards
+            Ranked reward values. The length also determines how many predicted ranks are eligible for a reward.
+        - random : bool
+            Choice-set selection strategy.
+            ``True`` samples non-best routes randomly; ``False`` selects greedily.
     seed : int
         RNG seed
 
@@ -136,21 +147,33 @@ def generate_choices(routes, aggregated_weights, num_choices=3, random=True, see
         Row indices of the remaining routes included in the choice set.
      """
     rng = default_rng(seed)
-    routes = np.asarray(routes, dtype=float)
-    total_utility = routes @ aggregated_weights
+    routes_matrix = np.asarray(routes_matrix, dtype=float)
+
+    num_routes = len(routes_matrix)
+    num_choices = int(route_selection_params["num_choices"])
+    if num_routes == 0:
+        raise ValueError("routes_matrix must contain at least one route")
+    if num_choices < 1:
+        raise ValueError("route_selection_params['num_choices'] must be at least 1")
+    if num_choices > num_routes:
+        raise ValueError(
+            "route_selection_params['num_choices'] cannot exceed the number of available routes"
+        )
+
+    total_utility = routes_matrix @ aggregated_weights
 
     best_idx = int(np.argmax(total_utility))
-    remaining_idxs = np.delete(np.arange(len(routes)), best_idx)
+    remaining_idxs = np.delete(np.arange(len(routes_matrix)), best_idx)
 
-    if random:
-        other_idx = rng.choice(remaining_idxs, size=num_choices - 1,replace=False)
+    if route_selection_params["random"]:
+        other_idx = rng.choice(remaining_idxs, size=route_selection_params["num_choices"] - 1,replace=False)
     else:
         sorted_remaining = remaining_idxs[np.argsort(total_utility[remaining_idxs])[::-1]]
-        other_idx = sorted_remaining[:num_choices - 1]
+        other_idx = sorted_remaining[:route_selection_params["num_choices"] - 1]
 
     return best_idx, other_idx
 
-def route_choice(best_idx, other_idxs, r_ids, routes, norm_routes, ground_truth, predicted_w_vector, manual,routes_df=None):
+def route_choice(best_idx: int, other_idxs, routes: dict, norm_routes, ground_truth, predicted_w_vector, manual: bool):
     """
     Present a choice set to the user and return the selected route.
 
@@ -164,10 +187,11 @@ def route_choice(best_idx, other_idxs, r_ids, routes, norm_routes, ground_truth,
         Row index of the top-utility route according to the current aggregated weight vector.
     other_idxs
         Row indices of the remaining routes to include in the choice set.
-    r_ids
-        Full array of route IDs.
-    routes : array of shape (n_routes, n_features)
-        Raw (un-normalised) route feature matrix, used for display only.
+    routes : dict
+        Dictionary containing all route information
+        - "routes_ids" : array, Route ID array
+        - "routes_matrix" : array (n_routes, n_features), Raw route feature matrix
+        - "routes_df" : pd.DataFrame, DataFrame indexed by route ID"
     norm_routes : array of shape (n_routes, n_features)
         Normalised route feature matrix, used for utility calculations.
     ground_truth : np.ndarray of shape (n_features,) or None
@@ -176,8 +200,6 @@ def route_choice(best_idx, other_idxs, r_ids, routes, norm_routes, ground_truth,
         The aggregated estimator weight vector. When provided, the predicted utility score is displayed next to each route in manual mode.
     manual : bool
         ``True`` for interactive terminal input; ``False`` for automatic simulation using ``ground_truth``.
-    routes_df : pd.DataFrame or None
-        DataFrame indexed by route ID. When provided, named column values are displayed instead of raw numeric arrays.
 
     Returns
     -------
@@ -187,12 +209,15 @@ def route_choice(best_idx, other_idxs, r_ids, routes, norm_routes, ground_truth,
         The row index of the chosen route within ``routes``.
     """
 
-    routes = np.asarray(routes, dtype=float)
-    r_ids = np.asarray(r_ids, dtype=int)
+    routes_matrix = np.asarray(routes["routes_matrix"], dtype=float)
+    r_ids = np.asarray(routes["routes_ids"], dtype=int)
+    routes_df = routes["routes_df"]
+
     norm_routes = np.asarray(norm_routes, dtype=float)
 
     # build the full display order: best route first, then the remaining options
     indices = [best_idx] + list(np.atleast_1d(other_idxs))
+    valid_ids = set(r_ids[indices].tolist())
 
     # pre-compute utilities for only the displayed subset, not the full route pool
     predicted_utilities = None
@@ -215,20 +240,87 @@ def route_choice(best_idx, other_idxs, r_ids, routes, norm_routes, ground_truth,
                     print(f"    {col}: {val}")
             else:
                 # fall back to raw numeric values if no DataFrame was provided
-                print(f"    Values: {routes[idx]}")
+                print(f"    Values: {routes_matrix[idx]}")
             if predicted_utilities is not None:
                 print(f"    Predicted Weight Utility: {predicted_utilities[i - 1]:.4f}")
             if ground_truth_utilities is not None:
                 print(f"    Ground Truth Utility:     {ground_truth_utilities[i - 1]:.4f}")
             print("-" * 30)
 
-        chosen_id = int(input("Choose a route (route_id): ").strip())
-        # resolve the entered route ID back to its position in indices
-        chosen_idx = indices[np.where(r_ids[indices] == chosen_id)[0][0]]
+
+        while True:
+            raw_choice = input("Choose a route (route_id): ").strip()
+            try:
+                chosen_id = int(raw_choice)
+            except ValueError:
+                print("Please enter a valid integer route_id from the displayed options.")
+                continue
+
+            if chosen_id not in valid_ids:
+                print("Please choose one of the displayed route IDs.")
+                continue
+
+            # resolve the entered route ID back to its position in indices
+            chosen_idx = indices[np.where(r_ids[indices] == chosen_id)[0][0]]
+            break
+
     else: # automatic mode: simulate a user who always picks the ground-truth optimal route
+        if ground_truth_utilities is None:
+            raise ValueError(
+                "ground_truth must be provided when manual=False so an automatic choice can be simulated"
+            )
         best_local = int(np.argmax(ground_truth_utilities))
         chosen_idx = indices[best_local]
         chosen_id = int(r_ids[chosen_idx])
 
     return chosen_id, chosen_idx
 
+def best_route_from_weights(
+    weight_vector,
+    routes: dict,
+    return_all_utilities: bool = False,
+):
+    """
+    Return the best route for a weight vector, including both raw and
+    normalised feature values.
+
+    """
+    weight_vector = np.asarray(weight_vector, dtype=float)
+    routes_matrix = np.asarray(routes["routes_matrix"], dtype=float)
+    route_ids = np.asarray(routes["routes_ids"])
+
+    if routes_matrix.ndim != 2:
+        raise ValueError("routes['routes_matrix'] must be a 2D array")
+    if weight_vector.ndim != 1:
+        raise ValueError("weight_vector must be a 1D array")
+    if routes_matrix.shape[1] != weight_vector.shape[0]:
+        raise ValueError(
+            "weight_vector length must match number of route features"
+        )
+    if len(route_ids) != len(routes_matrix):
+        raise ValueError("routes_ids length must match number of routes")
+
+    norm_routes = normalise_routes(routes)
+    utilities = norm_routes @ weight_vector
+
+    best_idx = int(np.argmax(utilities))
+    best_route_id = route_ids[best_idx]
+
+    result = {
+        "idx": best_idx,
+        "route_id": best_route_id,
+        "utility": float(utilities[best_idx]),
+        "raw_features": routes_matrix[best_idx],
+        "normalized_features": norm_routes[best_idx],
+        "best_route_row": (
+            routes["routes_df"].loc[best_route_id]
+            if routes.get("routes_df") is not None
+            and best_route_id in routes["routes_df"].index
+            else None
+        ),
+    }
+
+    if return_all_utilities:
+        result["utilities"] = utilities
+
+    return result

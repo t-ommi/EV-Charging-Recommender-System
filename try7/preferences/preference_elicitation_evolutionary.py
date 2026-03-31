@@ -134,7 +134,7 @@ random_perc=0.4, fail_thresh=5, num_choices=5, random=True, export_weight_vector
         # --------------------
 
         estimators, bags = evaluation(
-        estimators, bags, route_history, norm_routes, fail_thresh
+        estimators, route_history, norm_routes, fail_thresh
         )
         estimators = generation(
         num_est, estimators, bags, route_history, norm_routes,

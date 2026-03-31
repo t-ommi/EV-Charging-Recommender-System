@@ -2,71 +2,52 @@ import numpy as np
 import pandas as pd
 from numpy.random import default_rng
 
+from try8.experiment_execution.experiment_output import export
 from try8.preferences.estimators import generate_estimators, \
-    sample_weight_vector
+    sample_weight_vector, aggregate_weight_vector
+from try8.preferences.preference_elicitation_fixed import data_package
 from try8.preferences.routes_handling import remove_duplicate_routes, \
     normalise_routes, generate_choices, route_choice
 
-
-def predict_weights(estimators, w_size, weight_mode="uniform_signed"):
-    weight = np.zeros(w_size, dtype=float)
-    total_success = 0.0
-
-    for est in estimators:
-        s = float(est.get("success", 0))
-        weight += s * est["weights"]
-        total_success += s
-
-    if total_success == 0:
-        if not estimators:
-            if weight_mode == "dirichlet":
-                return np.ones(w_size, dtype=float) / w_size
-            return np.zeros(w_size, dtype=float)
-
-        fallback = np.mean(
-            [np.asarray(est["weights"], dtype=float) for est in estimators],
-            axis=0,
-        )
-
-        if weight_mode == "dirichlet":
-            s = fallback.sum()
-            return fallback / s if s > 0 else np.ones(w_size, dtype=float) / w_size
-
-        return fallback
-
-    return weight / total_success
-
-
-def best_route(routes, routes_id, weight):
-    routes = np.asarray(routes, dtype=float)
-    routes_id = np.asarray(
-    routes_id)  # holds corresponding route index from database
-
-    utilities = routes @ weight
-    best_idx = int(np.argmax(utilities))  # row index in routes
-
-    return best_idx, routes_id[best_idx], float(utilities[best_idx])
-
-
 def calc_success(route_history, est, norm_routes):
     """
-    Count exact successes across the full history.
-    route_history stores tuples of:
-        (chosen_idx, choice_set_idx)
-    where:
-        chosen_idx     = global row index of the chosen route
-        choice_set_idx = list of global row indices shown in that interaction
+    Count how many past choices an estimator predicts exactly correctly.
+
+    Parameters
+    ----------
+    route_history : list[tuple[int, list[int] | np.ndarray]]
+        History of elicitation interactions. Each element is a tuple:
+        ``(chosen_idx, choice_set_idx)``, where
+        - ``chosen_idx`` is the global row index of the route that was selected.
+        - ``choice_set_idx`` is the collection of global row indices that were
+          presented in that interaction.
+    est : dict
+        Estimator dictionary containing at least:
+        - ``"weights"`` : array-like of shape ``(n_features,)``
+          Weight vector used to score routes.
+    norm_routes : np.ndarray of shape ``(n_routes, n_features)``
+        Normalised route feature matrix.
+
+    Returns
+    -------
+    success : int
+        Number of interactions for which the estimator's highest-utility route
+        exactly matches the recorded chosen route.
     """
     w = np.asarray(est["weights"], dtype=float)
     success = 0
 
+    # Replay each past interaction independently.
     for chosen_idx, choice_set_idx in route_history:
         choice_set_idx = np.asarray(choice_set_idx, dtype=int)
-        options = norm_routes[choice_set_idx]  # shape: (theta, n_features)
+        # Extract only the routes that were shown in this interaction.
+        options = norm_routes[choice_set_idx]
+        # Compute the estimator's utility for each displayed option.
         utilities = options @ w
         local_best = int(np.argmax(utilities))
+        # Map that local position back to the corresponding global route index.
         estimated_best_global = int(choice_set_idx[local_best])
-
+        # Count a success only when the estimator's predicted best route exactly
         if estimated_best_global == int(chosen_idx):
             success += 1
 
@@ -74,91 +55,331 @@ def calc_success(route_history, est, norm_routes):
 
 
 def evaluation(estimators, route_history, norm_routes, fail_thresh):
+    """
+    Re-evaluate estimators against the full choice history and update their status.
+
+    Parameters
+    ----------
+    estimators : list[dict]
+        List of estimator dictionaries. Each estimator is expected to contain at
+        least the following keys:
+
+        - ``"weights"`` : array-like of shape ``(n_features,)``
+          Weight vector for that estimator.
+        - ``"success"`` : numeric
+          Previous success score; overwritten in this function.
+        - ``"fail"`` : int
+          Running count of consecutive or repeated zero-success evaluations.
+
+    route_history : list[tuple[int, list[int] | np.ndarray]]
+        History of elicitation interactions. Each element is a tuple
+        ``(chosen_idx, choice_set_idx)``, where ``chosen_idx`` is the global row
+        index of the selected route and ``choice_set_idx`` contains the global
+        row indices of the routes shown in that interaction.
+
+    norm_routes : np.ndarray of shape ``(n_routes, n_features)``
+        Normalised route feature matrix used when recomputing estimator success.
+
+    fail_thresh : int
+        Maximum allowed failure count for a zero-success estimator. Any estimator
+        whose ``"fail"`` value becomes greater than this threshold is removed.
+
+    Returns
+    -------
+    estimators : list[dict]
+        Filtered estimator list after removing estimators whose failure count
+        exceeded ``fail_thresh``.
+
+    bags : list[list[float]]
+        Per-feature bags of weight values. ``bags[j]`` contains sampled values
+        for feature ``j``, with each successful estimator contributing its
+        feature weight repeated ``success`` times.
+    """
     failed_estimators = []
     bags = [[] for _ in range(norm_routes.shape[1])]
+    # Re-score every estimator against the full observed history.
     for est in estimators:
         est["success"] = calc_success(route_history, est, norm_routes)
+        # Successful estimators contribute their weights into the bags.
         if est["success"] > 0:
             w = np.asarray(est["weights"], dtype=float)
             reps = int(est["success"])
             for j in range(len(w)):
                 bags[j].extend([float(w[j])] * reps)
-        else:
+        else: # Estimators with zero success are treated as failures for this round.
             est["fail"] += 1
             if est["fail"] > fail_thresh:
-                failed_estimators.append(est)
+                failed_estimators.append(est) # Mark estimators for removal once they exceed the failure threshold.
     failed_ids = {id(e) for e in failed_estimators}
     estimators = [e for e in estimators if id(e) not in failed_ids]
     return estimators, bags
 
 
-def generation(num_est, estimators, bags, route_history, norm_routes,
-random_perc=0.4, seed=42, weight_mode="uniform_signed", ranges=None):
+def generation(estimator_gen_params: dict, estimators, bags, route_history,
+norm_routes, random_perc=0.4, seed=42, max_attempts:int = None):
+    """
+    Refill the estimator population by generating new candidate weight vectors.
+
+    Parameters
+    ----------
+    estimator_gen_params : dict
+        Estimator generation configuration. Expected keys include:
+
+        - ``"num_est"`` : int
+          Target number of estimators to maintain.
+        - ``"w_vector_params"`` : dict
+          Parameters passed to ``sample_weight_vector``, including the weight
+          generation mode and vector size.
+
+    estimators : list[dict]
+        Current list of surviving estimators. New accepted candidates are added
+        directly to this list.
+
+    bags : list[list[float]]
+        Per-feature sampling bags, typically returned by ``evaluation``.
+        ``bags[j]`` contains candidate values for feature ``j``. These are used
+        to construct new bag-based estimators.
+
+    route_history : list[tuple[int, list[int] | np.ndarray]]
+        History of elicitation interactions. Passed to ``calc_success`` so each
+        generated candidate can be evaluated immediately.
+
+    norm_routes : np.ndarray of shape ``(n_routes, n_features)``
+        Normalised route feature matrix used to score generated candidates.
+
+    random_perc : float, default=0.4
+        Fraction of the missing population to aim to generate using fully random
+        sampling before relying mainly on bag-based sampling.
+
+    seed : int, default=42
+        Random seed used to initialise the NumPy random number generator.
+
+    max_attempts : int or None, default=None
+        Maximum number of candidate-generation attempts. If ``None``, a default
+        limit of ``max(100, num_missing * 50)`` is used.
+
+    Returns
+    -------
+    estimators : list[dict]
+        Updated estimator list, extended toward or up to the requested target
+        population size.
+
+    """
     rng = default_rng(seed)
-    num_missing = num_est - len(estimators)
+    target_num_est = estimator_gen_params["num_est"]
+    num_missing = max(target_num_est - len(estimators), 0)
+    if num_missing == 0:
+        return estimators
+
+    # Number of accepted candidates we want to come from fully random sampling
     random_limit = int(num_missing * random_perc)
     generated = 0
-    while len(estimators) < num_est:
-        use_random_vector = generated < random_limit or any(
-        len(bag) == 0 for bag in bags)
+    attempts = 0
+    # Set a finite cap on generation attempts to avoid an infinite loop when no
+    # viable candidates can be found.
+    if max_attempts is None:
+        max_attempts = max(100, num_missing * 50)
 
+    # Store rejected candidates so they can be used as fallbacks if necessary.
+    fallback_candidates = []
+
+    # Keep generating until the estimator pool is full or the attempt budget is exhausted.
+    while len(estimators) < target_num_est and attempts < max_attempts:
+        attempts += 1
+        # Use a fresh random vector while we are still within the random quota,
+        # or whenever bag-based construction is impossible because at least one
+        # feature bag is empty.
+        use_random_vector = generated < random_limit or any(
+            len(bag) == 0 for bag in bags
+        )
+
+        # Sample a completely new weight vector from the configured generation distribution.
         if use_random_vector:
-            w = sample_weight_vector(rng, w_vector_size=len(bags),
-            weight_mode=weight_mode, ranges=ranges, )
+            w = sample_weight_vector(
+                rng,
+                w_vector_params=estimator_gen_params["w_vector_params"],
+            )
         else:
+            # Construct a candidate by sampling one value per feature dimension from the corresponding learned bag.
             w = np.array([rng.choice(bag) for bag in bags], dtype=float)
 
-            # When using simplex / Dirichlet-style weights, re-normalise mixtures
-            # drawn from the bags so they remain on the simplex.
-            if (weight_mode == "dirichlet"):
+            # If the model uses Dirichlet/simplex weights, re-normalise the
+            # sampled vector so the components sum to 1.
+            if estimator_gen_params["w_vector_params"]["weight_mode"] == "dirichlet":
                 s = w.sum()
                 w = (w / s) if s > 0 else (np.ones_like(w) / len(w))
+
         success_est = calc_success(route_history, {"weights": w}, norm_routes)
-        # deterministic acceptance: keep only estimators with at least one success
+        candidate = {"weights": w, "success": success_est, "fail": 0}
+
+        # deterministic acceptance: keep estimators with at least one success
         if success_est > 0:
-            estimators.append({"weights": w, "success": success_est, "fail": 0})
+            estimators.append(candidate)
             generated += 1
+        else:
+            fallback_candidates.append(candidate)
+
+    # If the target population was not reached within the attempt budget, use the
+    # best available fallback candidates to fill the remaining positions.
+    if len(estimators) < target_num_est: #TODO -> this is different from paper
+        needed = target_num_est - len(estimators)
+        fallback_candidates.sort(key=lambda est: est["success"], reverse=True)
+        estimators.extend(fallback_candidates[:needed])
+
     return estimators
 
 
-def preference_elicitation_evolutionary(route_id, routes, seed=42,
-w_vector_size=3, num_est=10, iterations=5, lower_is_better=None,
-random_perc=0.4, fail_thresh=5, num_choices=5, random=True,
-export_weight_vector=None, manual=True, route_df=None, weight_mode="uniform_signed",
-ranges=None):
-    # Deduplicate routes
-    routes, route_id = remove_duplicate_routes(routes, route_id)
-    # Normalise routes
-    norm_routes = normalise_routes(routes, lower_is_better)
+def preference_elicitation_evolutionary(routes: dict, estimators_params: dict,
+route_selection_params: dict, experiment_params: dict,
+evolutionary_params: dict,seed: int=42):
+    """
+    Run iterative preference elicitation using an evolutionary estimator update scheme.
 
-    estimators = generate_estimators(seed, w_vector_size, num_est,
-    ranges=ranges, weight_mode=weight_mode)
+    This function repeatedly presents a small route choice set, records the
+    selected route, re-evaluates the current estimator population against the
+    full interaction history, and regenerates missing estimators using the
+    evolutionary replacement strategy. After each round, the ensemble's
+    aggregated weight vector is updated to reflect the current estimator scores.
+
+    The overall workflow is:
+
+    1. Remove duplicate routes.
+    2. Normalise the route feature matrix.
+    3. Generate an initial estimator population.
+    4. For each elicitation round:
+       - Compute the current aggregated weight vector.
+       - Select a choice set of candidate routes.
+       - Obtain a user choice (manual) or simulated choice (automatic).
+       - Append the interaction to the route history.
+       - Re-evaluate estimators on the full history.
+       - Regenerate missing estimators using the evolutionary procedure.
+    5. Return the final aggregated weight vector.
+
+    Parameters
+    ----------
+    routes : dict
+        Dictionary containing all route information
+        - "routes_ids" : array
+            Route ID array
+        - "routes_matrix" : array (n_routes, n_features)
+            Raw route feature matrix
+        - "routes_df" : pd.DataFrame
+            DataFrame indexed by route ID"
+        - "lower_is_better" : tuple[bool]
+            Per-feature direction flag.
+            ``True`` inverts that column so that lower raw values map to higher normalised scores
+            (e.g., cost, travel time).
+            ``None`` treats all features as higher-is-better.
+    estimators_params : dict
+        Configuration dictionary with the following required keys:
+        - "num_est" : int
+            Number of estimators to generate.
+        - "w_vector_params" : dict
+            Parameter dictionary passed to ``sample_weight_vector``.
+        - selection : tuple(bool, int)
+            A selection strategy for estimators when calculating the aggregate weight vector.
+                selection[0] - if true, uses the k highest scoring estimators. Else, false uses the highest scoring estimator and estimators within k% of highest.
+                selection[1] - k
+    route_selection_params : dict
+        - iterations : int
+            Number of elicitation rounds to run.
+        - num_choices : int
+            Number of routes to present to the user per iteration.
+        - rewards
+            Ranked reward values. The length also determines how many predicted ranks are eligible for a reward.
+        - random : bool
+            Choice-set selection strategy.
+            ``True`` samples non-best routes randomly; ``False`` selects greedily.
+    experiment_params : dict
+        - export_weight_vector : np.ndarray of shape (n_features,) or None
+            Ground-truth weight vector for display or automatic simulation.
+        - manual : bool
+            ``True`` for interactive user input; ``False`` to simulate with ``export_weight_vector``.
+        - export_file : str
+            Export file path.
+    evolutionary_params : dict
+        - fail_thresh : int
+        - random_perc : int
+    seed : int
+        Base RNG seed. Iteration ``i`` uses ``seed`` + ``i``.
+
+    Returns
+    -------
+    aggregated_w_vector: np.ndarray of shape (n_features,)
+        The final aggregated weight vector after all iterations, as returned by `calc_aggregated_weight_vector`.
+    """
+
+    # Remove duplicate routes
+    routes["routes_matrix"], routes["routes_ids"] = remove_duplicate_routes(
+    routes=routes)
+    routes["routes_df"] = routes["routes_df"].loc[routes["routes_ids"]]
+    # Normalise
+    routes_norm = normalise_routes(routes=routes)
+
+    # Create the initial estimator population.
+    estimators = generate_estimators(seed=seed,
+                                     estimator_params=estimators_params)
     route_history = []
-    bags = [[] for _ in range(w_vector_size)]
 
-    for i in range(iterations):
-        predicted_weight = predict_weights(estimators, w_vector_size,weight_mode=weight_mode)
+    predicted_weights = aggregate_weight_vector(estimators=estimators,
+                                                estimator_params=estimators_params)
 
-        best_route_idx, other_route_idx = generate_choices(norm_routes,
-                                                           predicted_weight,
-                                                           num_choices, random,
-                                                           seed + i)
-        chosen_id, chosen_idx = route_choice(best_route_idx, other_route_idx,
-                                             route_id, routes, norm_routes,
-                                             export_weight_vector,
-                                             predicted_weight, manual, route_df)
+    # Run the iterative elicitation loop.
+    for i in range(route_selection_params["iterations"]):
+        # Recompute the aggregated preference vector based on current estimator
+        # scores before selecting the next choice set.
+
+        # Choose the best route under the current aggregate plus additional
+        # comparison routes for this interaction.
+        best_route_idx, other_route_idx = generate_choices(
+        routes_matrix=routes_norm, aggregated_weights=predicted_weights,
+        route_selection_params=route_selection_params,
+        seed=seed + i)  # seed + i ensures each iteration gets a different random choice set
+
+        chosen_id, chosen_idx = route_choice(best_idx=best_route_idx,
+                                             other_idxs=other_route_idx,
+                                             routes=routes,
+                                             norm_routes=routes_norm,
+                                             ground_truth=experiment_params[
+                                                 "ground_truth"],
+                                             predicted_w_vector=predicted_weights,
+                                             manual=experiment_params["manual"])
 
         # ----- Save results -----
         choice_set_idx = [best_route_idx] + list(other_route_idx)
         route_history.append((chosen_idx, choice_set_idx))
         # --------------------
 
-        estimators, bags = evaluation(estimators, route_history, norm_routes, fail_thresh)
-        estimators = generation(num_est, estimators, bags, route_history,
-        norm_routes, random_perc, seed=seed + i, weight_mode=weight_mode,
-        ranges=ranges)
-        print(predict_weights(estimators, w_vector_size,weight_mode=weight_mode))
-    return predict_weights(estimators, w_vector_size,weight_mode=weight_mode)
+        # Re-evaluate all estimators on the updated history and collect feature
+        # bags from the successful ones.
+        estimators, bags = evaluation(estimators=estimators,
+                                      route_history=route_history,
+                                      norm_routes=routes_norm,
+                                      fail_thresh=evolutionary_params[
+                                          "fail_thresh"])
+
+        # Replenish the estimator population using the evolutionary generation
+        # strategy, combining random and bag-based sampling.
+        estimators = generation(estimator_gen_params=estimators_params,
+                                estimators=estimators, bags=bags,
+                                route_history=route_history,
+                                norm_routes=routes_norm,
+                                random_perc=evolutionary_params["random_perc"],
+                                seed=seed + i)
+        print(aggregate_weight_vector(estimators=estimators,
+                                      estimator_params=estimators_params))
+
+        predicted_weights = aggregate_weight_vector(estimators=estimators,
+                                                    estimator_params=estimators_params)
+
+        ### ------ Experiment Data Exporting ------ ###
+        data = data_package(routes,routes_norm,experiment_params,predicted_weights,estimators, chosen_idx)
+        export(experiment_params["export_file"], iteration=i+1,data=data)
+
+        ### ------------------------------------------------ ###
+
+
+    return
 
 
 def routes_formatter(routes):
@@ -286,22 +507,33 @@ if __name__ == '__main__':
                       columns=["total_distance", "total_stop_time",
                                "total_cost"])
     df.index.name = "route_id"
-    pred_weights = preference_elicitation_evolutionary(route_id=route_ids,
-                                                       routes=route_matrices,
-                                                       seed=42, w_vector_size=3,
-                                                       num_est=1000,
-                                                       iterations=50,
-                                                       lower_is_better=[True,
-                                                                        True,
-                                                                        True],
-                                                       random_perc=0.4,
-                                                       fail_thresh=5,
-                                                       num_choices=5,
-                                                       route_df=df,
-                                                       export_weight_vector=np.array(
-                                                       [0.7, 0.1, 0.2]),
-                                                       manual=False,
-                                                       weight_mode="uniform_signed",
-                                                       ranges=None,
-                                                       random=True)
+
+    est_params = {"num_est": 1000,
+                  "selection": (True, 100),
+                      "w_vector_params": {"weight_mode": "uniform_signed",
+                                          "w_vector_size": 3, "ranges": None, }}
+
+    r_selection_params = {
+        "iterations": 25,
+        "num_choices": 5,
+        "rewards": None,
+        "random": True,
+    }
+
+    exp_params = {"ground_truth": np.array([0.7, 0.1, 0.2]),
+        "manual": False, "export_file": None}
+
+    route = {
+        "routes_ids": route_ids,
+        "routes_matrix": route_matrices,
+        "routes_df": df,
+        "lower_is_better": [True,True,True],
+    }
+
+    evolution_params = {
+        "random_perc": 0.4,
+        "fail_thresh": 5,
+    }
+
+    pred_weights = preference_elicitation_evolutionary(routes=route,estimators_params=est_params,route_selection_params=r_selection_params,experiment_params=exp_params,evolutionary_params=evolution_params,seed=42)
     print(pred_weights)

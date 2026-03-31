@@ -5,34 +5,62 @@ _VALID_WEIGHT_MODES = {"dirichlet", "uniform_signed", "uniform_ranges"}
 
 def sample_weight_vector(
     rng,
-    w_vector_size: int,
-    weight_mode: str | None = None,
-    ranges: list[tuple[float, float]] | tuple[tuple[float, float], ...] | None = None,
+    w_vector_params
 ):
     """
     Sample a single weight vector according to the requested generation strategy.
+
+    Parameters
+    ----------
+    rng : numpy.random.Generator
+        Random number generator used to sample weights.
+    w_vector_params : dict
+        Config dictionary with the following keys:
+        - "weight_mode" : {"dirichlet", "uniform_signed", "uniform_ranges"}
+        - "w_vector_size" : int
+        - "ranges" : list of (low, high) tuples, required when
+          weight_mode == "uniform_ranges"
+
+    Returns
+    -------
+    numpy.ndarray
+        A 1D array of sampled weights of length ``w_vector_size``.
+
+    Raises
+    ------
+    ValueError
+        - ``weight_mode`` is invalid
+        - ``ranges`` is missing when required
+        - ``ranges`` does not match ``w_vector_size``.
+
+    Notes
+    -----
+    - ``dirichlet`` returns non-negative weights that sum to 1.
+    - ``uniform_signed`` returns values sampled independently of [-1, 1].
+    - ``uniform_ranges`` samples each dimension independently of its
+      corresponding user-provided range.
     """
 
     #Parameter Check
-    if weight_mode not in _VALID_WEIGHT_MODES:
+    if w_vector_params["weight_mode"] not in _VALID_WEIGHT_MODES:
         raise ValueError("``weight_mode`` must be one of {}".format(_VALID_WEIGHT_MODES))
 
-    if weight_mode == "dirichlet":
-        return rng.dirichlet(np.ones(w_vector_size))
+    if w_vector_params["weight_mode"] == "dirichlet":
+        return rng.dirichlet(np.ones(w_vector_params["w_vector_size"]))
 
-    if weight_mode == "uniform_signed":
-        return rng.uniform(-1.0, 1.0, size=w_vector_size)
+    if w_vector_params["weight_mode"] == "uniform_signed":
+        return rng.uniform(-1.0, 1.0, size=w_vector_params["w_vector_size"])
 
     # uniform_ranges
-    if ranges is None:
+    if w_vector_params["ranges"] is None:
         raise ValueError("``ranges`` must be provided when weight_mode='uniform_ranges'")
-    if len(ranges) != w_vector_size:
+    if len(w_vector_params["ranges"]) != w_vector_params["w_vector_size"]:
         raise ValueError("``ranges`` must have the same length as ``w_vector_size``")
 
-    weights = np.empty(w_vector_size, dtype=float)
-    raw = rng.random(w_vector_size)
-    for j in range(w_vector_size):
-        low, high = ranges[j]
+    weights = np.empty(w_vector_params["w_vector_size"], dtype=float)
+    raw = rng.random(w_vector_params["w_vector_size"])
+    for j in range(w_vector_params["w_vector_size"]):
+        low, high = w_vector_params["ranges"][j]
         weights[j] = ((high - low) * raw[j]) + low
     return weights
 
@@ -40,57 +68,46 @@ def sample_weight_vector(
 
 def generate_estimators(
     seed: int,
-    w_vector_size: int,
-    amount: int,
-    ranges: tuple | list | None = None,
-    weight_mode: str | None = None,
+    estimator_params: dict
 ):
     """
     Generate a list of estimator dictionaries with randomly initialised weight vectors.
 
-    Each estimator is represented as a dictionary containing:
-    - ``weights``: a NumPy array of floats
+    Each estimator dictionary contains:
+    - ``weights``: a NumPy array of sampled weights
     - ``success``: initialised to 0
     - ``fail``: initialised to 0
 
     Parameters
     ----------
     seed : int
-        Seed for the random number generator.
-    w_vector_size : int
-        The number of weights in each estimator (i.e. the dimensionality of the
-        weight vector).
-    amount : int
-        The number of estimators to generate.
-    ranges : list of tuples(float, float) or None
-        A list of tuples ``(low, high)`` specifying the range for each weight
-        dimension. Only required when ``weight_mode='uniform_ranges'``.
-    weight_mode : str or None
-        Explicit sampling strategy. Supported values:
-        - ``"dirichlet"``
-        - ``"uniform_signed"``
-        - ``"uniform_ranges"``
+        Seed used to initialise the random number generator.
+    estimator_params : dict
+        Configuration dictionary with the following required keys:
+        - "num_est" : int
+            Number of estimators to generate.
+        - "w_vector_params" : dict
+            Parameter dictionary passed to ``sample_weight_vector``.
 
     Returns
     -------
-    list[dict]
-        A list containing ``amount`` estimator dictionaries.
+    list of dict
+        A list of estimator dictionaries.
     """
+
     estimators = []
     rng = default_rng(seed)
 
-    for _ in range(amount):
+    for _ in range(estimator_params["num_est"]):
         weights = sample_weight_vector(
             rng,
-            w_vector_size=w_vector_size,
-            weight_mode=weight_mode,
-            ranges=ranges,
+            estimator_params["w_vector_params"]
         )
         estimators.append({"weights": weights, "success": 0, "fail": 0})
 
     return estimators
 
-def aggregate_weight_vector(estimators, w_size, selection=None, weight_mode=None):
+def aggregate_weight_vector(estimators,estimator_params: dict):
     """
     Aggregate estimator weights using estimator["success"].
 
@@ -100,26 +117,34 @@ def aggregate_weight_vector(estimators, w_size, selection=None, weight_mode=None
         Each estimator must contain:
         - "weights": np.ndarray
         - "success": numeric
-    w_size : int or None
-        Required only when estimators may be empty.
-    selection : tuple(bool, int) or None
-        Optional selection strategy:
-        - (True, k): use top-k estimators by success
-        - (False, k): use all estimators within k% of the best success
-    weight_mode : str or None
-        Used only for fallback / renormalisation, e.g. "dirichlet".
+    estimators_params : dict
+        Configuration dictionary with the following required keys:
+        - "num_est" : int
+            Number of estimators to generate.
+        - w_vector_params : dict
+            Config dictionary with the following keys:
+                - "weight_mode" : {"dirichlet", "uniform_signed", "uniform_ranges"}
+                - "w_vector_size" : int
+                - "ranges" : list of (low, high) tuples, required when weight_mode == "uniform_ranges"
+        selection : tuple(bool, int) or None
+            Optional selection strategy:
+                - (True, k): use top-k estimators by success
+                - (False, k): use all estimators within k% of the best success
 
     Returns
     -------
     np.ndarray
         Aggregated weight vector.
     """
+    w_vector_params = estimator_params["w_vector_params"]
+    selection = estimator_params["selection"]
+
     if not estimators:
-        if w_size is None:
+        if w_vector_params["w_vector_size"] is None:
             raise ValueError("w_size must be provided when estimators is empty")
-        if weight_mode == "dirichlet":
-            return np.ones(w_size, dtype=float) / w_size
-        return np.zeros(w_size, dtype=float)
+        if w_vector_params["weight_mode"] == "dirichlet":
+            return np.ones(w_vector_params["w_vector_size"], dtype=float) / w_vector_params["w_vector_size"]
+        return np.zeros(w_vector_params["w_vector_size"], dtype=float)
 
     pool = estimators
 
@@ -154,14 +179,14 @@ def aggregate_weight_vector(estimators, w_size, selection=None, weight_mode=None
             [np.asarray(est["weights"], dtype=float) for est in pool],
             axis=0,
         )
-        if weight_mode == "dirichlet":
+        if w_vector_params["weight_mode"] == "dirichlet":
             score = fallback.sum()
             return fallback / score if score > 0 else np.ones_like(fallback) / len(fallback)
         return fallback
 
     effective_weight = effective_weight / total_score
 
-    if weight_mode == "dirichlet":
+    if w_vector_params["weight_mode"] == "dirichlet":
         score = effective_weight.sum()
         return effective_weight / score if score > 0 else np.ones_like(effective_weight) / len(effective_weight)
 

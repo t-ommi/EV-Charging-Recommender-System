@@ -30,6 +30,79 @@ def read_experiment_cases(file):
 
     return experiment_cases
 
+def run_experiment(experiment_cases, replication: int):
+
+
+
+    for case in experiment_cases:
+        method = case['method']
+        seed = case['seed']
+        case_id = case['id']
+
+        #Estimator Parameters
+        est_params = {
+            "num_est": case['n_estimators'],
+            "selection": (case['est_method'],case['est_value']),
+            "w_vector_params" : {
+                "weight_mode": case['weight_mode'],
+                "w_vector_size": case['w_vector_size'],
+                "ranges": case['ranges'],
+            }
+        }
+
+        #Route Parameters
+        route_df = import_routes_df(case['routes_file'])
+        route_matrices = route_df.to_numpy()
+        route_ids = route_df.index.to_numpy()
+
+        route = {
+            "routes_ids": route_ids,
+            "routes_matrix": route_matrices,
+            "routes_df": route_df,
+            "lower_is_better": case['lower_is_better'],
+        }
+
+        #Route Selection Parameters
+        r_selection_params = {
+            "iterations": case['iterations'],
+            "num_choices": case['num_choices'],
+            "rewards": case['rewards'],
+            "random": case['random'],
+        }
+
+        for i in range(replication):
+            print("This is run", i)
+            rng = default_rng(seed+i)
+            ground_truth = rng.dirichlet(np.ones(est_params["w_vector_params"]["w_vector_size"]))
+
+            exp_params = {"ground_truth": ground_truth,
+                          "manual": False, "export_file": None}
+
+
+            if method == "fixed":
+                pred_weights = preference_elicitation_fixed(routes=route,
+                                                          estimators_params=est_params,
+                                                          route_selection_params=r_selection_params,
+                                                          experiment_params=exp_params,
+                                                          seed=42)
+            elif method == "evolutionary":
+                evolution_params = {
+                    "random_perc": case['random_perc'],
+                    "fail_thresh": case['fail_threshold'],
+                }
+
+                pred_weights = preference_elicitation_evolutionary(routes=route,
+                                                                   estimators_params=est_params,
+                                                                   route_selection_params=r_selection_params,
+                                                                   experiment_params=exp_params,
+                                                                   evolutionary_params=evolution_params,
+                                                                   seed=42)
+            elif method == "improved_evolutionary":
+                pass
+            else:
+                raise ValueError(
+                "Method must be either 'fixed' or 'evolutionary' or 'improved_evolutionary'")
+                # --TODO: will need to input the folder/directory to store data into
 
 if __name__ == '__main__':
     file = "experiment_parameters.csv"
@@ -58,69 +131,4 @@ if __name__ == '__main__':
     # route_ids, route_matrices = routes_formatter(raw_routes)
     # print(route_ids, route_matrices)
 
-    for case in experiment_cases:
-        method = case['method']
-        seed = case['seed']
-
-        #Estimator Generation Parameters
-        n_estimators = case['n_estimators']
-        w_vector_size = case['w_vector_size']
-        weight_mode = case['weight_mode'] #TODO: NEED TO CHANGE IN CSV
-        ranges = case['ranges']
-
-
-        #Route Parameters
-        routes_file = case['routes_file']
-        lower_is_better = case['lower_is_better']
-
-        #Route Selection Parameters
-        iterations = case['iterations']
-        top_k = case['top_k']
-        reward = case['rewards']
-        random = case['random']
-
-        #Estimator Selection Parameters
-        est_method = case['est_method']
-        est_value = case['est_value']
-
-        #Evolutionary Parameters
-        random_perc = case['random_perc']
-        fail_threshold = case['fail_threshold']
-
-        for i in range(replication):
-            print("This is run", i)
-            rng = default_rng(seed+i)
-            ground_truth = rng.dirichlet(np.ones(w_vector_size))
-            estimators = generate_estimators(seed=seed,
-                                             w_vector_size=w_vector_size,
-                                             amount=n_estimators,
-                                             ranges=ranges,weight_mode=weight_mode)
-
-            route_df = import_routes_df(routes_file)
-            routes_list = route_df.to_numpy()
-            route_ids = route_df.index.to_numpy()
-
-            if method == "fixed":
-                preference_elicitation_fixed(iterations=iterations, routes=routes_list,
-                                             routes_ids=route_ids,
-                                             estimators=estimators,
-                                             num_choices=top_k, routes_df=route_df,
-                                             rewards=reward,
-                                             lower_is_better=lower_is_better,
-                                             export_weight_vector=ground_truth,
-                                             random=random, seed=seed,
-                                             manual=False, selection=(est_method,est_value))
-            elif method == "evolutionary":
-                preference_elicitation_evolutionary(route_id=None, routes=None,
-                                                    seed=seed,
-                                                    w_vector_size=w_vector_size,
-                                                    num_est=n_estimators,
-                                                        random_perc=random_perc,
-                                                    fail_thresh=fail_threshold,
-                                                    num_choices=top_k)
-            elif method == "improved_evolutionary":
-                pass
-            else:
-                raise ValueError(
-                "Method must be either 'fixed' or 'evolutionary' or 'improved_evolutionary'")
-                # --TODO: will need to input the folder/directory to store data into
+    run_experiment(experiment_cases, replication)
