@@ -213,8 +213,8 @@ def run_experiments(experiment_cases, replications: int, output_root: str = "exp
 
 
 if __name__ == '__main__':
-    file = "experiment_parameters.csv"
+    file = "evo_params.csv"
     exp_cases = read_experiment_cases(file)
-    repl = 5
+    repl = 20
 
     run_experiments(exp_cases, repl)

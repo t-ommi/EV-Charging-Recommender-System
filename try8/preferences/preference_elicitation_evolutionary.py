@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 from numpy.random import default_rng
 
-from try8.experiment_execution.experiment_output import export
+from try8.experiment_execution.experiment_output_test import export
 from try8.preferences.estimators import generate_estimators, \
     sample_weight_vector, aggregate_weight_vector
 from try8.preferences.preference_elicitation_fixed import data_package
@@ -366,8 +366,8 @@ evolutionary_params: dict,seed: int=42):
                                 norm_routes=routes_norm,
                                 random_perc=evolutionary_params["random_perc"],
                                 seed=seed + i)
-        print(aggregate_weight_vector(estimators=estimators,
-                                      estimator_params=estimators_params))
+        # print(aggregate_weight_vector(estimators=estimators,
+        #                               estimator_params=estimators_params))
 
         predicted_weights = aggregate_weight_vector(estimators=estimators,
                                                     estimator_params=estimators_params)

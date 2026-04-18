@@ -1,0 +1,33 @@
+{
+  "case_id": 59,
+  "method": "evolutionary",
+  "base_method_seed": 42,
+  "num_ground_truths": 10,
+  "seeds_per_ground_truth": 10,
+  "w_vector_size": 4,
+  "ground_truth_path_template": "ground_truths/ground_truth_{ground_truth_idx:03d}.json",
+  "case": {
+    "id": 59,
+    "method": "evolutionary",
+    "seed": 42,
+    "n_estimators": 1000,
+    "est_method": false,
+    "est_value": 10,
+    "weight_mode": "uniform_signed",
+    "w_vector_size": 4,
+    "ranges": null,
+    "routes_file": "D:\\Tommy\\University\\Year 3\\part3project\\try8\\experiment_execution\\route_folder\\sougla.csv",
+    "lower_is_better": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "iterations": 25,
+    "num_choices": 5,
+    "rewards": null,
+    "random": true,
+    "random_perc": 0.25,
+    "fail_threshold": 10.0
+  }
+}

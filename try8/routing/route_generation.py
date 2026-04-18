@@ -29,6 +29,10 @@ def route_finder(origin: str, destination: str, trip_leniency: float, range_left
 
     Parameters
     -----------
+    search_radius_km : int
+      The search radius in km to find candidate stations
+    vehicle_charging_speed_kw
+      Vehicle charging speed in kWh
     origin : str
       Origin of the route.
     destination : str
@@ -237,10 +241,8 @@ def route_finder(origin: str, destination: str, trip_leniency: float, range_left
 
         if cur_soc > soc_buffer[1]:  # Prevent charging above upper limit of SoC buffer
             max_leg_distance_km = (cur_soc - soc_buffer[0]) * vehicle_range_km
-            min_leg_distance_km = (cur_soc - soc_buffer[1]) * vehicle_range_km
         else:
             max_leg_distance_km = (cur_soc - soc_buffer[0]) * vehicle_range_km
-            min_leg_distance_km = 0
             # ----- Case: Insufficient SoC/Negative Range Left -----#
             if max_leg_distance_km <= 0:
                 pruned += 1
@@ -285,10 +287,9 @@ def route_finder(origin: str, destination: str, trip_leniency: float, range_left
                 continue
 
             charger_max_usable_kw = float(
-                charger.get("max_usable_kw", 0.0))  # TODO need to find max usable compatible connection
+                charger.get("max_usable_kw", 0.0))
 
             stop_duration = estimate_charge_time(
-                # TODO Need to factor in if they've stopped with facilities nearby and also if one of the ones they wanted
                 soc_start=arrival_soc, soc_target=recharged_soc, battery_capacity_kwh=battery_capacity_kwh,
                 charger_max_usable_kw=charger_max_usable_kw, vehicle_max_usable_kw=vehicle_charging_speed_kw)
             new_stop_time = total_stop_time + stop_duration

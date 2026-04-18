@@ -1,0 +1,8 @@
+{
+  "case_id": 65,
+  "method": "evolutionary",
+  "ground_truth_index": 6,
+  "seed_index": 5,
+  "method_seed": 107,
+  "output_file": "seed_005.csv"
+}

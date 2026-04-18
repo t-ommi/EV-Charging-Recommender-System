@@ -1,0 +1,43 @@
+{
+  "timestamp": "20260418_134429",
+  "num_cases": 28,
+  "num_ground_truths": 10,
+  "seeds_per_ground_truth": 10,
+  "total_runs_per_case": 100,
+  "total_runs": 2800,
+  "ground_truth_seed": 10000,
+  "w_vector_sizes": [
+    4
+  ],
+  "ground_truths_shared_within_w_vector_size": true,
+  "case_ids": [
+    38,
+    39,
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56,
+    57,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65
+  ]
+}

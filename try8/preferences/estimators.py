@@ -117,7 +117,7 @@ def aggregate_weight_vector(estimators,estimator_params: dict):
         Each estimator must contain:
         - "weights": np.ndarray
         - "success": numeric
-    estimators_params : dict
+    estimator_params : dict
         Configuration dictionary with the following required keys:
         - "num_est" : int
             Number of estimators to generate.

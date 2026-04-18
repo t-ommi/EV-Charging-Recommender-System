@@ -1,0 +1,8 @@
+{
+  "case_id": 31,
+  "method": "fixed",
+  "ground_truth_index": 4,
+  "seed_index": 3,
+  "method_seed": 85,
+  "output_file": "seed_003.csv"
+}
