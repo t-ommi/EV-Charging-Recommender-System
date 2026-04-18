@@ -48,7 +48,7 @@ PLOT_MODE = "both"
 
 # Case IDs to include. Set to None to include all discovered cases.
 CASES = [
-66
+66,67
 
 ]
 
@@ -83,7 +83,7 @@ BAR_SHOW = True
 # Cases 38..65 need agg_vector normalised before RMSE is computed.
 # This merged script uses the more general min-max -> [0,1] approach from the
 # line-plot script, then scales to sum to 1.
-NORMALISE_AGG_CASE_RANGE = range(38, 66)
+NORMALISE_AGG_CASE_RANGE = range(38,67)
 
 # ===========================================================================
 

@@ -1,0 +1,17 @@
+{
+  "timestamp": "20260418_162629",
+  "num_cases": 2,
+  "num_ground_truths": 10,
+  "seeds_per_ground_truth": 10,
+  "total_runs_per_case": 100,
+  "total_runs": 200,
+  "ground_truth_seed": 10000,
+  "w_vector_sizes": [
+    4
+  ],
+  "ground_truths_shared_within_w_vector_size": true,
+  "case_ids": [
+    66,
+    67
+  ]
+}

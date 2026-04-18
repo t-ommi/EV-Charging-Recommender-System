@@ -332,7 +332,7 @@ def run_experiments(
 
 
 if __name__ == '__main__':
-    file = "evo_params.csv"
+    file = "evo_params_single.csv"
     exp_cases = read_experiment_cases(file)
 
     run_experiments(
