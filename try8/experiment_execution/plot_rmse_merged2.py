@@ -1,24 +1,3 @@
-"""
-plot_rmse_merged.py
--------------------
-Merge of the uploaded line-plot and bar-chart scripts.
-
-What it can do:
-- Plot mean RMSE by iteration across runs for selected cases.
-- Optionally show a shaded std band on the line plot.
-- Plot mean final-iteration RMSE with either std or confidence-interval
-  error bars.
-- Support either:
-    * an extracted run directory, or
-    * a .zip containing the run directory.
-- Support both layouts:
-    * old: case_dir/replication_XXX.csv
-    * new: case_dir/gt_XXX/seed_XXX.csv
-
-Edit the CONFIG section, then run:
-    python plot_rmse_merged.py
-"""
-
 from __future__ import annotations
 
 import ast
@@ -41,24 +20,29 @@ from scipy import stats
 # ===========================================================================
 
 # Path to the run zip file or extracted run directory
-SOURCE = "D:/Tommy/University/Year 3/part3project/try8/experiment_execution/experiment_runs/run_20260418_162629"
-
+SOURCE = "C:/Users/Tommy/University/Year 3/project/part3project/try8/experiment_execution/experiment_runs/run_20260418_134429"
 # What to generate: "line", "bar", or "both"
 PLOT_MODE = "both"
 
 # Case IDs to include. Set to None to include all discovered cases.
 CASES = [
-66,67
-
+1,
+3,
+5,
+7,
+9,
+10,
 ]
 
 # Custom labels, one per selected case. Set to None to auto-generate.
 LABELS =[
-66,67
-
+"Within 5%",
+    "Within 25%",
+    "All",
+    "Top 10",
+    "Top 50",
+    "Top 100",
 ]
-
-
 # Colours used consistently across both plots.
 # Options:
 #   PLOT_COLORS = None
@@ -67,7 +51,22 @@ LABELS =[
 #       -> use the same colour for every case in both plots
 #   PLOT_COLORS = ["tab:blue", "tab:orange", ...]
 #       -> one colour per case, reused in both plots
-PLOT_COLORS = ["tab:blue", "tab:red",]
+PLOT_COLORS = ["tab:red", "tab:orange", "tab:green", "tab:blue", "tab:purple", "tab:pink"]
+
+# ----- Font sizes: line chart -----
+LINE_FONT_SIZE_BASE = 18
+LINE_FONT_SIZE_TITLE = 24
+LINE_FONT_SIZE_LABEL = 24
+LINE_FONT_SIZE_TICK = 24
+LINE_FONT_SIZE_LEGEND = 24
+
+# ----- Font sizes: bar chart -----
+BAR_FONT_SIZE_BASE = 18
+BAR_FONT_SIZE_TITLE = 20
+BAR_FONT_SIZE_LABEL = 18
+BAR_FONT_SIZE_TICK = 16
+BAR_FONT_SIZE_LEGEND = 16
+BAR_FONT_SIZE_BAR_TEXT = 16
 
 # ----- Line-plot options -----
 SHOW_STD_BAND = False
@@ -83,7 +82,7 @@ BAR_SHOW = True
 # Cases 38..65 need agg_vector normalised before RMSE is computed.
 # This merged script uses the more general min-max -> [0,1] approach from the
 # line-plot script, then scales to sum to 1.
-NORMALISE_AGG_CASE_RANGE = range(38,67)
+NORMALISE_AGG_CASE_RANGE = range(38, 67)
 
 # ===========================================================================
 
@@ -91,7 +90,6 @@ NORMALISE_AGG_CASE_RANGE = range(38,67)
 # ---------------------------------------------------------------------------
 # Source opening helpers
 # ---------------------------------------------------------------------------
-
 
 def open_run_dir(source: str) -> tuple[Path, tempfile.TemporaryDirectory | None]:
     """Return (run_root, tmpdir_or_None). Extract zip to a temp dir if needed."""
@@ -120,7 +118,6 @@ def open_run_dir(source: str) -> tuple[Path, tempfile.TemporaryDirectory | None]
 # Case / file discovery
 # ---------------------------------------------------------------------------
 
-
 def resolve_case_dir(root: Path, case_id: int) -> Optional[Path]:
     """Support both case_XX and XX folder naming."""
     candidates = [root / f"case_{case_id}", root / str(case_id)]
@@ -128,7 +125,6 @@ def resolve_case_dir(root: Path, case_id: int) -> Optional[Path]:
         if candidate.exists() and candidate.is_dir():
             return candidate
     return None
-
 
 
 def list_cases(run_root: Path) -> list[int]:
@@ -150,7 +146,6 @@ def list_cases(run_root: Path) -> list[int]:
     return sorted(ids)
 
 
-
 def find_case_csv_files(case_dir: Path) -> tuple[list[Path], str]:
     """
     Support both layouts:
@@ -168,7 +163,6 @@ def find_case_csv_files(case_dir: Path) -> tuple[list[Path], str]:
     return [], "unknown"
 
 
-
 def count_ground_truths(csv_files: list[Path]) -> int:
     gt_names = {
         csv_file.parent.name
@@ -181,7 +175,6 @@ def count_ground_truths(csv_files: list[Path]) -> int:
 # ---------------------------------------------------------------------------
 # Data parsing / RMSE helpers
 # ---------------------------------------------------------------------------
-
 
 def parse_vector(cell_value) -> np.ndarray:
     """Parse a CSV cell containing a Python-style list into a 1D float array."""
@@ -201,7 +194,6 @@ def parse_vector(cell_value) -> np.ndarray:
         raise ValueError(f"Expected a 1D vector, got shape {vector.shape}")
 
     return vector
-
 
 
 def normalise_to_unit_interval_and_sum_one(vector: np.ndarray) -> np.ndarray:
@@ -233,12 +225,10 @@ def normalise_to_unit_interval_and_sum_one(vector: np.ndarray) -> np.ndarray:
     return normalised / total
 
 
-
 def maybe_normalise_agg_vector(agg_vector: np.ndarray, case_id: int) -> np.ndarray:
     if case_id in NORMALISE_AGG_CASE_RANGE:
         return normalise_to_unit_interval_and_sum_one(agg_vector)
     return agg_vector
-
 
 
 def compute_rmse(agg_vector: np.ndarray, gt_vector: np.ndarray) -> float:
@@ -248,7 +238,6 @@ def compute_rmse(agg_vector: np.ndarray, gt_vector: np.ndarray) -> float:
             f"{agg_vector.shape} vs {gt_vector.shape}"
         )
     return float(np.sqrt(np.mean((agg_vector - gt_vector) ** 2)))
-
 
 
 def get_rmse_series(csv_path: Path, case_id: int) -> tuple[np.ndarray, np.ndarray]:
@@ -288,7 +277,6 @@ def get_rmse_series(csv_path: Path, case_id: int) -> tuple[np.ndarray, np.ndarra
     return iterations, rmse_array
 
 
-
 def collect_final_rmse(case_dir: Path, case_id: int) -> np.ndarray:
     """Return final-iteration RMSE values across all runs for one case."""
     csv_files, _ = find_case_csv_files(case_dir)
@@ -308,14 +296,12 @@ def collect_final_rmse(case_dir: Path, case_id: int) -> np.ndarray:
 # Labels / configs
 # ---------------------------------------------------------------------------
 
-
 def load_config(case_dir: Path) -> dict:
     cfg_path = case_dir / "config.json"
     if not cfg_path.exists():
         return {}
     text = cfg_path.read_text(encoding="utf-8").replace("NaN", "null")
     return json.loads(text)
-
 
 
 def auto_label(cfg: dict, case_id: int) -> str:
@@ -367,7 +353,6 @@ def resolve_plot_colors(n_cases: int) -> list[str] | None:
 # Statistics
 # ---------------------------------------------------------------------------
 
-
 def compute_stats(values: np.ndarray, confidence: float = 0.95) -> dict:
     n = int(len(values))
     mean = float(np.mean(values))
@@ -387,7 +372,6 @@ def compute_stats(values: np.ndarray, confidence: float = 0.95) -> dict:
 # Plotting
 # ---------------------------------------------------------------------------
 
-
 def plot_line(
     run_root: Path,
     case_ids: list[int],
@@ -397,7 +381,7 @@ def plot_line(
     output_path: str | None,
     show: bool,
 ) -> None:
-    plt.figure(figsize=(12, 7))
+    fig, ax = plt.subplots(figsize=(12, 7))
     summary: list[dict] = []
     plotted_any = False
 
@@ -435,15 +419,18 @@ def plot_line(
         std_rmse = runs_array.std(axis=0)
 
         line_color = None if colors is None else colors[idx]
-        plt.plot(
+        ax.plot(
             iterations_ref,
             mean_rmse,
             marker="o",
-            label=labels[idx],
+            label=str(labels[idx]),
             color=line_color,
+            linewidth=2,
+            markersize=6,
         )
+
         if show_std_band:
-            plt.fill_between(
+            ax.fill_between(
                 iterations_ref,
                 mean_rmse - std_rmse,
                 mean_rmse + std_rmse,
@@ -474,29 +461,34 @@ def plot_line(
 
     if not plotted_any:
         print("[ERROR] No valid cases were plotted for the line chart.")
-        plt.close()
+        plt.close(fig)
         return
 
-    plt.xlabel("Iteration")
-    plt.ylabel("RMSE")
-    plt.title("Average RMSE by iteration across all runs")
-    plt.grid(True, alpha=0.3)
-    plt.legend(bbox_to_anchor=(1.02, 1), loc="upper left")
-    plt.tight_layout()
+    ax.set_xlabel("Iteration", fontsize=LINE_FONT_SIZE_LABEL)
+    ax.set_ylabel("RMSE", fontsize=LINE_FONT_SIZE_LABEL)
+    ax.set_title("Average RMSE by iteration across all runs", fontsize=LINE_FONT_SIZE_TITLE)
+    ax.tick_params(axis="both", labelsize=LINE_FONT_SIZE_TICK)
+    ax.grid(True, alpha=0.3)
+    ax.legend(
+        bbox_to_anchor=(1.02, 1),
+        loc="upper left",
+        fontsize=LINE_FONT_SIZE_LEGEND,
+    )
+
+    fig.tight_layout()
 
     if output_path:
-        plt.savefig(output_path, dpi=150, bbox_inches="tight")
+        fig.savefig(output_path, dpi=150, bbox_inches="tight")
         print(f"[INFO] Line figure saved to: {output_path}")
 
     if show:
         plt.show()
     else:
-        plt.close()
+        plt.close(fig)
 
     summary_df = pd.DataFrame(summary).sort_values("case")
     print("\nLine-plot summary:")
     print(summary_df.to_string(index=False))
-
 
 
 def plot_bar(
@@ -540,18 +532,23 @@ def plot_bar(
             f"{mean_val:.4f}",
             ha="center",
             va="bottom",
-            fontsize=8,
+            fontsize=BAR_FONT_SIZE_BAR_TEXT,
             color="#333333",
         )
 
     ax.set_xticks(x)
-    ax.set_xticklabels(labels, fontsize=9)
-    ax.set_ylabel("RMSE (final iteration)", fontsize=11)
-    ax.set_xlabel("Case", fontsize=11)
+    ax.set_xticklabels([str(label) for label in labels], fontsize=BAR_FONT_SIZE_TICK)
+    ax.set_ylabel("RMSE (final iteration)", fontsize=BAR_FONT_SIZE_LABEL)
+    ax.set_xlabel("Case", fontsize=BAR_FONT_SIZE_LABEL)
 
     error_label = "±std" if error_type == "std" else "±95% CI"
-    ax.set_title(f"Mean RMSE at Final Iteration [{error_label}]", fontsize=13, pad=12)
+    ax.set_title(
+        f"Mean RMSE at Final Iteration [{error_label}]",
+        fontsize=BAR_FONT_SIZE_TITLE,
+        pad=12,
+    )
 
+    ax.tick_params(axis="y", labelsize=BAR_FONT_SIZE_TICK)
     ax.yaxis.grid(True, linestyle="--", alpha=0.5, zorder=0)
     ax.set_axisbelow(True)
     ax.spines["top"].set_visible(False)
@@ -565,7 +562,7 @@ def plot_bar(
         print(f"case_{cid:<7} {s['n']:>5} {s['mean']:>10.4f} {s['std']:>10.4f}  {ci_str}")
     print("=" * 72 + "\n")
 
-    plt.tight_layout()
+    fig.tight_layout()
 
     if output_path:
         fig.savefig(output_path, dpi=150, bbox_inches="tight")
@@ -580,7 +577,6 @@ def plot_bar(
 # ---------------------------------------------------------------------------
 # Validation / orchestration
 # ---------------------------------------------------------------------------
-
 
 def validate_config(discovered_cases: list[int]) -> tuple[list[int], list[str]]:
     if PLOT_MODE not in {"line", "bar", "both"}:
@@ -612,10 +608,9 @@ def validate_config(discovered_cases: list[int]) -> tuple[list[int], list[str]]:
     return list(case_ids), list(labels) if LABELS is not None else []
 
 
-
 def build_labels(run_root: Path, case_ids: list[int]) -> list[str]:
     if LABELS is not None:
-        return list(LABELS)
+        return [str(x) for x in LABELS]
 
     built: list[str] = []
     for case_id in case_ids:
@@ -623,7 +618,6 @@ def build_labels(run_root: Path, case_ids: list[int]) -> list[str]:
         cfg = load_config(case_dir) if case_dir is not None else {}
         built.append(auto_label(cfg, case_id))
     return built
-
 
 
 def main() -> None:
@@ -682,7 +676,10 @@ def main() -> None:
             if not valid_labels:
                 sys.exit("[ERROR] No valid data collected for the bar chart.")
 
-            valid_colors = [colors[case_ids.index(case_id)] for case_id in valid_case_ids] if colors is not None else None
+            valid_colors = (
+                [colors[case_ids.index(case_id)] for case_id in valid_case_ids]
+                if colors is not None else None
+            )
 
             plot_bar(
                 labels=valid_labels,
