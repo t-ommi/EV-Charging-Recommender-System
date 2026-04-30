@@ -65,3 +65,5 @@
 63,evolutionary,42,1000,FALSE,10,uniform_signed,4,None,D:\Tommy\University\Year 3\part3project\try8\experiment_execution\route_folder\sougla.csv,"[True, True, True, True]",25,5,None,TRUE,0.1,10
 64,evolutionary,42,1000,FALSE,10,uniform_signed,4,None,D:\Tommy\University\Year 3\part3project\try8\experiment_execution\route_folder\sougla.csv,"[True, True, True, True]",25,5,None,TRUE,0.25,10
 65,evolutionary,42,1000,FALSE,10,uniform_signed,4,None,D:\Tommy\University\Year 3\part3project\try8\experiment_execution\route_folder\sougla.csv,"[True, True, True, True]",25,5,None,TRUE,0.5,10
+66,evolutionary,42,100,FALSE,10,uniform_signed,4,NULL,D:\Tommy\University\Year 3\part3project\try8\experiment_execution\route_folder\sougla.csv,"[True, True, True, True]",25,5,NULL,TRUE,25,10
+67,fixed,42,500,FALSE,5,dirichlet,4,NULL,D:\Tommy\University\Year 3\part3project\try8\experiment_execution\route_folder\sougla.csv,"[True, True, True, True]",25,5,"[4,2,0,-2,-4]",TRUE,NULL,NULL
