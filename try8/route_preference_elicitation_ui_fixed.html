@@ -1,0 +1,317 @@
+
+<h2 class="sr-only">Route preference elicitation tool — select preferred routes across rounds to learn your preference weights</h2>
+<div id="root" style="padding:1.5rem 0;font-family:var(--font-sans)"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script>
+const {useState,useCallback} = React;
+const AMBER={fill:'#FAEEDA',mid:'#EF9F27',strong:'#BA7517',dark:'#412402'};
+const COLORS=['#EF9F27','#1D9E75','#7F77DD','#D85A30'];
+
+function mkRng(seed){
+  let s=seed>>>0;
+  return()=>{s=(s+0x6D2B79F5)>>>0;let t=Math.imul(s^(s>>>15),1|s);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296;};
+}
+function dirichlet(rand,n){
+  const g=Array.from({length:n},()=>-Math.log(Math.max(1e-15,rand())));
+  const s=g.reduce((a,b)=>a+b,0);return g.map(v=>v/s);
+}
+function genEsts(seed,count,dim){
+  const rand=mkRng(seed);
+  return Array.from({length:count},()=>({weights:dirichlet(rand,dim),success:0}));
+}
+function normalise(matrix,lib){
+  const nc=matrix[0].length,mins=Array(nc).fill(Infinity),maxs=Array(nc).fill(-Infinity);
+  matrix.forEach(r=>r.forEach((v,j)=>{if(v<mins[j])mins[j]=v;if(v>maxs[j])maxs[j]=v;}));
+  const rngs=maxs.map((mx,j)=>mx-mins[j]||1);
+  const norm=matrix.map(r=>r.map((v,j)=>(v-mins[j])/rngs[j]));
+  if(lib)lib.forEach((f,j)=>{if(f)norm.forEach(r=>r[j]=1-r[j]);});
+  return norm;
+}
+function removeDuplicateRoutes(matrix,ids){
+  const seen=new Set(),keepM=[],keepIds=[],removed=[];
+  matrix.forEach((row,i)=>{
+    const key=row.map(v=>Number(v).toPrecision(15)).join('|');
+    if(seen.has(key)){removed.push(ids[i]);return;}
+    seen.add(key);keepM.push(row);keepIds.push(ids[i]);
+  });
+  return{matrix:keepM,ids:keepIds,removed};
+}
+function cleanInt(value,fallback,min=1,max=Infinity){
+  const n=parseInt(value,10);
+  if(!Number.isFinite(n))return fallback;
+  return Math.max(min,Math.min(max,n));
+}
+const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+function pickChoices(norm,w,n,random,seed){
+  const rand=mkRng(seed),utils=norm.map(r=>dot(r,w)),best=utils.indexOf(Math.max(...utils));
+  const rest=utils.map((_,i)=>i).filter(i=>i!==best);
+  let other;
+  if(random){const sh=[...rest];for(let i=sh.length-1;i>0;i--){const j=Math.floor(rand()*(i+1));[sh[i],sh[j]]=[sh[j],sh[i]];}other=sh.slice(0,n-1);}
+  else other=[...rest].sort((a,b)=>utils[b]-utils[a]).slice(0,n-1);
+  return[best,...other];
+}
+function evalStep(chosenId,dispNorm,dispIds,ests,rewards,iter){
+  return ests.map(est=>{
+    const ranked=[...dispNorm.map((r,i)=>({u:dot(r,est.weights),id:dispIds[i]}))].sort((a,b)=>b.u-a.u).slice(0,rewards.length).map(x=>x.id);
+    const rank=ranked.indexOf(chosenId),reward=rank>=0?rewards[rank]:0;
+    return{...est,success:(est.success*iter+reward)/(iter+1)};
+  });
+}
+function aggWeights(ests,topK,dim){
+  if(!ests.length)return Array(dim).fill(1/dim);
+  const pool=[...ests].sort((a,b)=>b.success-a.success).slice(0,Math.min(topK,ests.length));
+  const ew=Array(dim).fill(0);let total=0;
+  pool.forEach(e=>{const s=Math.max(e.success,0);e.weights.forEach((w,j)=>ew[j]+=s*w);total+=s;});
+  if(!total){const avg=Array(dim).fill(0);pool.forEach(e=>e.weights.forEach((w,j)=>avg[j]+=w));const a=avg.map(v=>v/pool.length),s=a.reduce((x,y)=>x+y,0);return s?a.map(v=>v/s):a.map(()=>1/dim);}
+  const res=ew.map(v=>v/total),s=res.reduce((x,y)=>x+y,0);return s?res.map(v=>v/s):res.map(()=>1/dim);
+}
+function parseCSV(text){
+  try{
+    const lines=text.trim().split('\n').filter(Boolean),headers=lines[0].split(',').map(h=>h.trim());
+    const idCol=headers.findIndex(h=>/route.?id/i.test(h));
+    if(idCol<0)return{err:"Need a 'route_id' column"};
+    const featCols=headers.filter((_,i)=>i!==idCol);
+    const rows=lines.slice(1).map(line=>{const v=line.split(',').map(s=>s.trim());return{id:parseInt(v[idCol]),features:featCols.map(col=>parseFloat(v[headers.indexOf(col)]))};}).filter(r=>!isNaN(r.id)&&r.features.every(f=>!isNaN(f)));
+    if(rows.length<2)return{err:"Need at least 2 valid routes"};
+    return{matrix:rows.map(r=>r.features),ids:rows.map(r=>r.id),labels:featCols};
+  }catch(e){return{err:e.message};}
+}
+const SAMPLES=[[12.3,45,8.5,3],[8.1,20,5.2,2],[25.7,90,15.0,6],[5.5,15,3.8,1],[18.2,60,11.0,4],[30.1,110,20.5,8],[9.8,30,6.7,2],[22.4,75,13.2,5],[14.6,50,9.1,3],[6.3,18,4.4,1],[35.0,130,25.0,9],[11.7,38,7.8,3],[19.5,65,12.3,5],[7.2,22,5.5,2],[28.8,100,18.7,7],[4.1,12,3.0,1],[16.9,55,10.4,4],[23.6,82,14.8,6],[10.5,33,7.2,2],[31.4,115,22.1,8]];
+const DEF_LABELS=["Distance (km)","Stop time (min)","Cost (€)","No. stops"];
+
+function WeightBars({weights,labels,animated}){
+  return React.createElement('div',{style:{display:'flex',flexDirection:'column',gap:9}},
+    weights.map((w,i)=>React.createElement('div',{key:i,style:{display:'flex',alignItems:'center',gap:10}},
+      React.createElement('span',{style:{fontSize:12,color:'var(--color-text-secondary)',width:130,flexShrink:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},labels[i]),
+      React.createElement('div',{style:{flex:1,height:6,background:'var(--color-background-tertiary)',borderRadius:3,overflow:'hidden',border:'0.5px solid var(--color-border-tertiary)'}},
+        React.createElement('div',{style:{height:'100%',width:(w*100).toFixed(1)+'%',background:COLORS[i%COLORS.length],borderRadius:3,transition:animated?'width 0.5s ease':'none'}})
+      ),
+      React.createElement('span',{style:{fontSize:11,color:COLORS[i%COLORS.length],width:38,textAlign:'right',flexShrink:0,fontFamily:'var(--font-mono)',fontWeight:500}},(w*100).toFixed(1)+'%')
+    ))
+  );
+}
+
+function App(){
+  const[phase,setPhase]=useState('setup');
+  const[tab,setTab]=useState('sample');
+  const[csvText,setCsvText]=useState('');
+  const[csvErr,setCsvErr]=useState('');
+  const[showCfg,setShowCfg]=useState(false);
+  const[cfg,setCfg]=useState({numEst:5000,topK:100,iters:25,numChoices:5,rewards:[8,4,0,-4,-8],random:true,seed:42});
+  const[routes,setRoutes]=useState(null);
+  const[normM,setNormM]=useState(null);
+  const[ests,setEsts]=useState([]);
+  const[weights,setWeights]=useState(null);
+  const[iter,setIter]=useState(0);
+  const[choices,setChoices]=useState(null);
+  const[selected,setSelected]=useState(null);
+  const[history,setHistory]=useState([]);
+  const[lowerIsBetter,setLowerIsBetter]=useState([...Array(DEF_LABELS.length)].map(()=>true));
+  const[duplicateInfo,setDuplicateInfo]=useState(null);
+
+  const start=useCallback((matrix,ids,labels,lib=lowerIsBetter)=>{
+    const dedup=removeDuplicateRoutes(matrix,ids);
+    if(dedup.matrix.length<2){setCsvErr('Need at least 2 unique routes after duplicate removal');return;}
+    const dim=dedup.matrix[0].length;
+    const flags=Array.from({length:dim},(_,i)=>lib[i]!==false);
+    const numEst=cleanInt(cfg.numEst,5000,1),topK=cleanInt(cfg.topK,100,1,numEst);
+    const numChoices=cleanInt(cfg.numChoices,5,1,dedup.matrix.length);
+    const nm=normalise(dedup.matrix,flags),estimators=genEsts(cfg.seed,numEst,dim);
+    const w=aggWeights(estimators,topK,dim),ch=pickChoices(nm,w,numChoices,cfg.random,cfg.seed);
+    setRoutes({matrix:dedup.matrix,ids:dedup.ids,labels,lowerIsBetter:flags});setNormM(nm);setEsts(estimators);setWeights(w);setChoices(ch);
+    setDuplicateInfo(dedup.removed.length?`Removed ${dedup.removed.length} duplicate route${dedup.removed.length===1?'':'s'} before normalisation.`:null);
+    setIter(0);setHistory([]);setSelected(null);setPhase('eliciting');
+  },[cfg,lowerIsBetter]);
+
+  const choose=useCallback((globalIdx)=>{
+    if(selected!==null)return;
+    setSelected(globalIdx);
+    setTimeout(()=>{
+      const dim=routes.matrix[0].length,chosenId=routes.ids[globalIdx],topK=cleanInt(cfg.topK,100,1,ests.length),iters=cleanInt(cfg.iters,25,1);
+      const dispNorm=choices.map(i=>normM[i]),dispIds=choices.map(i=>routes.ids[i]);
+      const newEsts=evalStep(chosenId,dispNorm,dispIds,ests,cfg.rewards,iter);
+      const newW=aggWeights(newEsts,topK,dim);
+      setHistory(h=>[...h,{iter,chosenId,weights:[...newW]}]);
+      setEsts(newEsts);setWeights(newW);
+      const next=iter+1;
+      if(next>=iters){setPhase('complete');}
+      else{const ch=pickChoices(normM,newW,choices.length,cfg.random,cfg.seed+next);setChoices(ch);setIter(next);setSelected(null);}
+    },500);
+  },[selected,routes,choices,normM,ests,cfg,iter]);
+
+  const card=(children,extra={})=>React.createElement('div',{style:{background:'var(--color-background-primary)',border:'0.5px solid var(--color-border-tertiary)',borderRadius:'var(--border-radius-lg)',padding:'1rem 1.25rem',...extra}},children);
+
+  if(phase==='setup'){
+    const tabStyle=(t)=>({background:'none',border:'none',borderBottom:`2px solid ${tab===t?AMBER.mid:'transparent'}`,padding:'8px 18px',cursor:'pointer',fontSize:13,fontWeight:tab===t?500:400,color:tab===t?AMBER.strong:'var(--color-text-secondary)',fontFamily:'var(--font-sans)',transition:'all 0.15s'});
+    return React.createElement('div',{style:{padding:'0.5rem 0'}},
+      React.createElement('h2',{style:{fontSize:22,fontWeight:500,marginBottom:'0.25rem'}},'Route preference elicitation'),
+      React.createElement('p',{style:{color:'var(--color-text-secondary)',fontSize:14,marginBottom:'1.5rem',lineHeight:1.6}},'Pick your preferred route each round. The system refines its estimate of your preference weights.'),
+      React.createElement('div',{style:{display:'flex',gap:0,borderBottom:'0.5px solid var(--color-border-tertiary)',marginBottom:'1.25rem'}},
+        React.createElement('button',{style:tabStyle('sample'),onClick:()=>setTab('sample')},'Sample data'),
+        React.createElement('button',{style:tabStyle('csv'),onClick:()=>setTab('csv')},'Import CSV')
+      ),
+      tab==='sample'&&React.createElement('div',null,
+        React.createElement('div',{style:{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:8,marginBottom:'1rem'}},
+          DEF_LABELS.map((l,i)=>React.createElement('div',{key:i,style:{background:'var(--color-background-secondary)',borderRadius:'var(--border-radius-md)',padding:'10px 12px'}},
+            React.createElement('div',{style:{fontSize:10,color:'var(--color-text-secondary)',marginBottom:3}},'Feature '+(i+1)),
+            React.createElement('div',{style:{fontSize:12,fontWeight:500,marginBottom:3}},l),
+            React.createElement('label',{style:{fontSize:10,color:AMBER.strong,display:'flex',alignItems:'center',gap:5,cursor:'pointer'}},
+              React.createElement('input',{type:'checkbox',checked:lowerIsBetter[i]!==false,onChange:e=>setLowerIsBetter(v=>v.map((x,j)=>j===i?e.target.checked:x))}),
+              lowerIsBetter[i]!==false?'↓ lower is better':'↑ higher is better'
+            )
+          ))
+        ),
+        React.createElement('p',{style:{fontSize:13,color:'var(--color-text-secondary)',marginBottom:'1rem'}},'20 synthetic routes with realistic transport attributes. Duplicate feature rows are removed before learning, as in the Python pipeline.'),
+        React.createElement('button',{onClick:()=>start(SAMPLES,SAMPLES.map((_,i)=>i+1),DEF_LABELS,lowerIsBetter),style:{background:AMBER.mid,color:AMBER.dark,border:'none',borderRadius:'var(--border-radius-md)',padding:'9px 22px',fontSize:13,fontWeight:500,cursor:'pointer',fontFamily:'var(--font-sans)'}},'Start with sample data →')
+      ),
+      tab==='csv'&&React.createElement('div',null,
+        React.createElement('p',{style:{fontSize:13,color:'var(--color-text-secondary)',marginBottom:'0.75rem'}},'Paste a CSV with a ',React.createElement('code',null,'route_id'),' column and one column per route feature. Columns are treated as lower-is-better by default, matching route costs/times/stops.'),
+        React.createElement('textarea',{rows:7,placeholder:'route_id,total_distance,total_stop_time,total_cost,num_stops\n1,12.3,45,8.5,3\n2,8.1,20,5.2,2\n...',value:csvText,onChange:e=>{setCsvText(e.target.value);setCsvErr('');},style:{width:'100%',minHeight:130,fontFamily:'var(--font-mono)',fontSize:12,marginBottom:8,borderRadius:'var(--border-radius-md)',border:'0.5px solid var(--color-border-tertiary)',padding:'10px 12px',color:'var(--color-text-primary)',background:'var(--color-background-secondary)',outline:'none',resize:'vertical'}}),
+        csvErr&&React.createElement('p',{style:{color:'var(--color-text-danger)',fontSize:12,marginBottom:8}},'⚠ '+csvErr),
+        React.createElement('button',{onClick:()=>{const res=parseCSV(csvText);if(res.err){setCsvErr(res.err);return;}start(res.matrix,res.ids,res.labels,lowerIsBetter);},style:{background:AMBER.mid,color:AMBER.dark,border:'none',borderRadius:'var(--border-radius-md)',padding:'9px 22px',fontSize:13,fontWeight:500,cursor:'pointer',fontFamily:'var(--font-sans)'}},'Load & start →')
+      ),
+      React.createElement('div',{style:{marginTop:'1.5rem'}},
+        React.createElement('button',{onClick:()=>setShowCfg(c=>!c),style:{background:'none',border:'0.5px solid var(--color-border-secondary)',borderRadius:'var(--border-radius-md)',padding:'7px 16px',fontSize:12,color:'var(--color-text-secondary)',cursor:'pointer',fontFamily:'var(--font-sans)',display:'flex',alignItems:'center',gap:6}},
+          React.createElement('i',{className:'ti ti-settings','aria-hidden':'true',style:{fontSize:14}}),showCfg?'Hide configuration':'Show configuration'
+        ),
+        showCfg&&React.createElement('div',{style:{marginTop:10,background:'var(--color-background-secondary)',borderRadius:'var(--border-radius-lg)',padding:'1.25rem',border:'0.5px solid var(--color-border-tertiary)'}},
+          React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'12px 24px',marginBottom:12}},
+            [['Estimators','numEst'],['Top-K estimators','topK'],['Iterations','iters'],['Choices per round','numChoices'],['Random seed','seed']].map(([label,key])=>
+              React.createElement('div',{key},
+                React.createElement('label',{style:{display:'block',fontSize:12,color:'var(--color-text-secondary)',marginBottom:4}},label),
+                React.createElement('input',{type:'number',value:cfg[key],onChange:e=>setCfg(c=>({...c,[key]:cleanInt(e.target.value,c[key],1)})),style:{width:90,fontFamily:'var(--font-mono)',fontSize:12}})
+              )
+            ).concat([
+              React.createElement('div',{key:'rewards'},
+                React.createElement('label',{style:{display:'block',fontSize:12,color:'var(--color-text-secondary)',marginBottom:4}},'Rewards (comma-separated)'),
+                React.createElement('input',{type:'text',value:cfg.rewards.join(','),onChange:e=>{const r=e.target.value.split(',').map(v=>parseFloat(v.trim())).filter(v=>!isNaN(v));if(r.length)setCfg(c=>({...c,rewards:r}));},style:{width:'100%',fontFamily:'var(--font-mono)',fontSize:12}})
+              )
+            ])
+          ),
+          React.createElement('label',{style:{display:'flex',alignItems:'center',gap:8,fontSize:13,cursor:'pointer',color:'var(--color-text-secondary)'}},
+            React.createElement('input',{type:'checkbox',checked:cfg.random,onChange:e=>setCfg(c=>({...c,random:e.target.checked}))}),
+            'Random choice set selection'
+          )
+        )
+      )
+    );
+  }
+
+  if(phase==='eliciting'&&routes&&choices&&weights){
+    const labels=routes.labels,iters=cleanInt(cfg.iters,25,1),pct=Math.round((iter/iters)*100),dim=weights.length;
+    const maxW=Math.max(...weights);
+    return React.createElement('div',{style:{padding:'0.5rem 0'}},
+      React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:'0.5rem'}},
+        React.createElement('div',null,
+          React.createElement('span',{style:{fontSize:14,fontWeight:500}},'Round '+(iter+1)),
+          React.createElement('span',{style:{fontSize:13,color:'var(--color-text-secondary)'}},' of '+iters)
+        ),
+        React.createElement('span',{style:{fontSize:12,color:selected!==null?AMBER.strong:'var(--color-text-secondary)'}},selected!==null?'Processing…':'Click a route to select it')
+      ),
+      duplicateInfo&&React.createElement('p',{style:{fontSize:12,color:'var(--color-text-secondary)',marginBottom:'0.75rem'}},duplicateInfo),
+      React.createElement('div',{style:{height:3,background:'var(--color-background-secondary)',borderRadius:2,marginBottom:'1.25rem',overflow:'hidden'}},
+        React.createElement('div',{style:{height:'100%',width:pct+'%',background:AMBER.mid,borderRadius:2,transition:'width 0.4s ease'}})
+      ),
+      card(
+        React.createElement('div',null,
+          React.createElement('p',{style:{fontSize:11,color:'var(--color-text-secondary)',marginBottom:'0.75rem',textTransform:'uppercase',letterSpacing:'0.08em'}},'Estimated preference weights'),
+          React.createElement(WeightBars,{weights,labels,animated:true})
+        ),
+        {marginBottom:'1rem'}
+      ),
+      React.createElement('div',{style:{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(260px,1fr))',gap:12}},
+        choices.map((gIdx,pos)=>{
+          const isSelected=selected===gIdx,isDimmed=selected!==null&&selected!==gIdx,isBest=pos===0;
+          const rid=routes.ids[gIdx],features=routes.matrix[gIdx],nf=normM[gIdx],utility=dot(nf,weights);
+          return React.createElement('div',{key:gIdx+'-'+rid,onClick:()=>choose(gIdx),style:{background:isSelected?AMBER.fill:'var(--color-background-primary)',border:(isSelected?'2px':'0.5px')+' solid '+(isSelected?AMBER.mid:isBest?AMBER.mid+'88':'var(--color-border-tertiary)'),borderRadius:'var(--border-radius-lg)',padding:'1rem 1.25rem',cursor:selected!==null?'default':'pointer',opacity:isDimmed?0.4:1,transition:'all 0.2s',position:'relative'}},
+            isBest&&React.createElement('div',{style:{position:'absolute',top:-1,left:18,background:AMBER.mid,color:AMBER.dark,fontSize:10,padding:'2px 8px',borderRadius:'0 0 6px 6px',fontWeight:500,letterSpacing:'0.05em'}},'top predicted'),
+            React.createElement('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:12,marginTop:isBest?10:0}},
+              React.createElement('span',{style:{fontSize:16,fontWeight:500}},'Route #'+rid),
+              React.createElement('div',{style:{textAlign:'right'}},
+                React.createElement('div',{style:{fontSize:10,color:'var(--color-text-secondary)',marginBottom:2}},'utility'),
+                React.createElement('span',{style:{fontSize:14,fontWeight:500,color:AMBER.strong,fontFamily:'var(--font-mono)'}},utility.toFixed(4))
+              )
+            ),
+            React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'8px 16px',marginBottom:12}},
+              features.map((v,fi)=>React.createElement('div',{key:fi},
+                React.createElement('div',{style:{fontSize:11,color:'var(--color-text-secondary)',marginBottom:2}},labels[fi]),
+                React.createElement('div',{style:{fontSize:14,fontWeight:500,fontFamily:'var(--font-mono)'}},Number.isInteger(v)?v:v.toFixed(1))
+              ))
+            ),
+            React.createElement('div',{style:{display:'flex',gap:4}},
+              nf.map((nv,fi)=>React.createElement('div',{key:fi,title:labels[fi]+': '+(nv*100).toFixed(0)+'%',style:{flex:1,height:4,background:'var(--color-background-secondary)',borderRadius:2,overflow:'hidden'}},
+                React.createElement('div',{style:{height:'100%',width:(nv*100).toFixed(0)+'%',background:COLORS[fi%COLORS.length],opacity:0.5+0.5*(weights[fi]/maxW)}})
+              ))
+            ),
+            isSelected&&React.createElement('div',{style:{marginTop:12,paddingTop:10,borderTop:'0.5px solid '+AMBER.mid+'55',fontSize:12,color:AMBER.strong,display:'flex',alignItems:'center',gap:6}},
+              React.createElement('i',{className:'ti ti-check','aria-hidden':'true'}), 'Selected'
+            )
+          );
+        })
+      )
+    );
+  }
+
+  if(phase==='complete'&&routes&&weights){
+    const labels=routes.labels,sortedIdx=[...weights.map((w,i)=>({w,i}))].sort((a,b)=>b.w-a.w).map(x=>x.i);
+    const utils=normM.map(r=>dot(r,weights)),bestIdx=utils.indexOf(Math.max(...utils));
+    const bestId=routes.ids[bestIdx],bestF=routes.matrix[bestIdx];
+    const svgW=280,svgH=90;
+    return React.createElement('div',{style:{padding:'0.5rem 0'}},
+      React.createElement('div',{style:{display:'flex',alignItems:'center',gap:12,marginBottom:'1.5rem'}},
+        React.createElement('div',{style:{width:36,height:36,borderRadius:'50%',background:'var(--color-background-success)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}},
+          React.createElement('i',{className:'ti ti-check','aria-hidden':'true',style:{color:'var(--color-text-success)',fontSize:18}})
+        ),
+        React.createElement('div',null,
+          React.createElement('h2',{style:{fontSize:20,fontWeight:500,marginBottom:2}},'Preference learning complete'),
+          React.createElement('p',{style:{fontSize:13,color:'var(--color-text-secondary)'}},cleanInt(cfg.iters,25,1)+' rounds completed — here are your estimated preference weights.')
+        )
+      ),
+      card(React.createElement('div',null,
+        React.createElement('p',{style:{fontSize:11,color:'var(--color-text-secondary)',marginBottom:'1rem',textTransform:'uppercase',letterSpacing:'0.08em'}},'Final preference weights'),
+        sortedIdx.map(i=>React.createElement('div',{key:i,style:{display:'flex',alignItems:'center',gap:12,marginBottom:12}},
+          React.createElement('span',{style:{fontSize:13,width:150,flexShrink:0}},labels[i]),
+          React.createElement('div',{style:{flex:1,height:24,background:'var(--color-background-secondary)',borderRadius:'var(--border-radius-md)',overflow:'hidden',position:'relative'}},
+            React.createElement('div',{style:{position:'absolute',inset:0,width:(weights[i]*100).toFixed(1)+'%',background:COLORS[i%COLORS.length],opacity:0.75,borderRadius:'var(--border-radius-md)'}}),
+            React.createElement('span',{style:{position:'absolute',right:10,top:'50%',transform:'translateY(-50%)',fontSize:12,fontFamily:'var(--font-mono)',fontWeight:500,color:'var(--color-text-primary)'}},(weights[i]*100).toFixed(1)+'%')
+          )
+        ))
+      ),{marginBottom:'1rem'}),
+      React.createElement('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12,marginBottom:'1rem'}},
+        card(React.createElement('div',null,
+          React.createElement('p',{style:{fontSize:11,color:'var(--color-text-secondary)',marginBottom:'0.75rem',textTransform:'uppercase',letterSpacing:'0.08em'}},'Best route for you'),
+          React.createElement('div',{style:{fontSize:22,fontWeight:500,marginBottom:'0.75rem',color:AMBER.strong}},'Route #'+bestId),
+          bestF.map((v,i)=>React.createElement('div',{key:i,style:{display:'flex',justifyContent:'space-between',fontSize:13,marginBottom:6}},
+            React.createElement('span',{style:{color:'var(--color-text-secondary)'}},labels[i]),
+            React.createElement('span',{style:{fontFamily:'var(--font-mono)',fontWeight:500}},Number.isInteger(v)?v:v.toFixed(1))
+          ))
+        )),
+        card(React.createElement('div',null,
+          React.createElement('p',{style:{fontSize:11,color:'var(--color-text-secondary)',marginBottom:'0.75rem',textTransform:'uppercase',letterSpacing:'0.08em'}},'Weight convergence'),
+          React.createElement('svg',{width:'100%',height:svgH,viewBox:`0 0 ${svgW} ${svgH}`,preserveAspectRatio:'none'},
+            history.length>=2&&labels.map((_,fi)=>{
+              const pts=history.map((h,hi)=>{const x=(hi/(history.length-1))*(svgW-10)+5,y=svgH-5-(h.weights[fi]*(svgH-10));return x+','+y;}).join(' ');
+              return React.createElement('polyline',{key:fi,points:pts,fill:'none',stroke:COLORS[fi%COLORS.length],strokeWidth:'1.5',opacity:'0.85'});
+            })
+          ),
+          React.createElement('div',{style:{display:'flex',gap:12,flexWrap:'wrap',marginTop:8}},
+            labels.map((l,i)=>React.createElement('div',{key:i,style:{display:'flex',alignItems:'center',gap:5,fontSize:11}},
+              React.createElement('div',{style:{width:14,height:2,background:COLORS[i%COLORS.length],borderRadius:1}}),
+              React.createElement('span',{style:{color:'var(--color-text-secondary)'}},l)
+            ))
+          )
+        ))
+      ),
+      React.createElement('button',{onClick:()=>setPhase('setup'),style:{background:'none',border:'0.5px solid var(--color-border-secondary)',borderRadius:'var(--border-radius-md)',padding:'8px 18px',fontSize:13,cursor:'pointer',fontFamily:'var(--font-sans)',color:'var(--color-text-secondary)',display:'flex',alignItems:'center',gap:7}},
+        React.createElement('i',{className:'ti ti-refresh','aria-hidden':'true',style:{fontSize:14}}),'Start over'
+      )
+    );
+  }
+
+  return null;
+}
+
+const root=ReactDOM.createRoot(document.getElementById('root'));
+root.render(React.createElement(App));
+</script>
